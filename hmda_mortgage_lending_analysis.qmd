@@ -1,0 +1,2363 @@
+---
+title: "Mortgage Lending (HMDA) Analysis"
+execute:
+  warning: false
+  cache: true
+format:
+  html:
+    toc: true
+    toc-depth: 4
+    self-contained: true
+    css: styles.css
+    page-layout: full
+    smooth-scroll: true
+knitr:
+  opts_chunk:
+    dev: png
+    fig.dpi: 150
+---
+
+## Literature Review
+
+Mortgage discrimination is "the systematic withholding of home mortgages from minoritized groups" (Edwards et al., 2025, p. 1.), and can be broken down into two parts: ‘discrimination against individuals and discrimination against properties, or redlining’ (Cyree & Winters, 2023, p. 371.).
+
+Redlining began in 1938 when Home Owners’ Loan Corporation (HOLC) maps were created to categorise neighbourhoods based on the likelihood of defaulting on a loan, based on property conditions and characteristics of the residents. This resulted in the areas labelled as ‘hazardous’ being those where mostly individuals from ethnic minorities resided. These maps were used until the passing of the Fair Housing Act in 1968 and so now represent historical mortgage discrimination (Edwards et al., 2025).
+
+Scholars argue that racial housing discrimination in the US is rooted not only in private prejudice but also in law, created through federal policy. Egede et al. (2023) recognised historical redlining as a legally sanctioned system that enforced racial bias by denying mortgage credit and investment in largely Black neighbourhoods.
+
+Because of redlining practices, which were grounded in law and government policy, later race-neutral policy responses failed to address the structural housing inequalities that continue to influence historically redlined communities. As a result, these communities continue to experience disinvestment and limited economic opportunity, reinforcing racial discrimination (Egede et al., 2023).
+
+Two pieces of legislation were passed in the 1970s to address both of these aspects: the Home Mortgage Disclosure Act (HMDA) and the Community Reinvestment Act (CRA). Despite the passing of these acts, support for the occurrence of both types of discrimination can be found throughout the literature. Cyree and Winters (2023) found that from 2007-2016 applicants from ethnic minorities were less likely to have a loan application accepted from banks that were rated by regulators as the best at lending to lower income neighbourhoods. More recently, this discrimination was found to persist even after the COVID-19 pandemic,during which the ‘housing landscape changed drastically’ (Owen, 2025, p.3.),with applications from Black individuals still being less likely to be approved. When looking at mortgage cost, instead of loan approval rate, gaps between ethnic minority and white applicants persist and even increase (Quillian et al., 2020), with black applicants being given higher interest rates after loan approval (Cheng et al., 2015). This is despite controlling for borrower characteristics such as credit quality.
+
+In addition, the Department of Justice launched a ‘Combatting Redlining Initiative’ in 2021, which investigates and issues penalties to lenders avoiding minority neighbourhoods, which reinforces the existence of redlining in present-day (U.S. Department of Justice, 2021). This highlights the demand for contemporary research to see whether historical redlining continues to shape access to mortgage credit even in the presence of a government-based initiative.
+
+To our knowledge, research has not yet explored whether this discrimination persists past 2022. Since HMDA is continuously updated and financial conditions evolve (e.g., housing market conditions, lending policy changes, and interest rate fluctuations), there remains a need for recent analyses of HMDA data to determine neighbourhood-level racial disparities in mortgage outcomes post-2022 and whether racial discrimination persists. This is critical for informing interventions and policy changes by allowing policies to be targeted towards communities that undergo exclusion. 
+
+Furthermore, the need to explore this is driven by the link between mortgage discrimination and adverse health outcomes. Greater differences in cancer mortality rates have been found between black and white individuals in mortgage discriminated neighbourhoods (Beyer et al., 2019) and spending early-life in mortgage discriminated neighbourhoods has been linked to African-American women being more likely to give birth preterm even when spending adult life in non-mortgage discriminated areas (Kim et al., 2025).
+
+Our research question is therefore: **Does historical mortgage discrimination through redlining still impact racial disparities in mortgage outcomes in 2024?**
+
+To do this we chose to use the HMDA dataset, the HMDA required financial institutions to publish information about their mortgages and so provides a comprehensive public, loan-level overview of US mortgage lending, allowing analysis of approval and denial discrepancies whilst accounting for race/ethnicity, loan and neighbourhood characteristics. Whereas CRA assesses the banks’ community lending obligations without explicitly mentioning individual accounts for loan outcomes. Using HMDA allows for the examination of racial disparities in mortgage lending and linking it to historical redlining practices, which CRA alone cannot support (Chen et al., 2026).
+
+Given the size of the HMDA dataset and how computationally expensive it would be to analyse it all we chose to filter the dataset to include only loans from one state, Pennsylvania. We chose Pennsylvania for the following reasons:
+
+A longitudinal study using HMDA data from 1999 to 2004, applying redlining measures at the census-tract level in Philadelphia County, Pennsylvania, outlined that Black applicants suffered from higher mortgage denial outcomes compared to White applicants (almost twice as likely to be denied), making it a useful case for investigating how the continuation of 1930s redlining continues to form racial discrimination in mortgage decisions in more recent data (Mendez et al., 2011). 
+
+More recently, an example of discriminatory lending practices in Pennsylvania occurred in 2022, where a major mortgage company, Trident, purposefully avoided writing mortgages in majority Black and Latino neighbourhoods in West Philadelphia. The US Department of Justice mentioned this specific illegal redlining activity systematically excluded certain ethnic groups from the chance to accumulate wealth and additionally devalued properties in the affected neighbourhood (Sweet, 2022). This modern case portrays how the redlining labels established in the past continue to influence racial housing discrimination, particularly in states with ethnically diverse neighbourhoods. Together, these cases illustrate the persistence of racially discriminatory lending practices in the state of Pennsylvania.
+
+```{r}
+#| label: setup
+#| include: false
+
+if (!require("pacman")) install.packages("pacman")
+pacman::p_load(
+  tidyverse,
+  janitor,
+  skimr,
+  broom,
+  car,
+  patchwork,
+  tidycensus,
+  sf, 
+  dplyr,
+  rpart,
+  rpart.plot,
+  DT,
+  kableExtra,
+  mclust
+)
+
+# Set global ggplot theme
+theme_set(
+  theme_minimal() +
+    theme(
+      plot.title = element_text(face = "bold"),
+      plot.subtitle = element_text(face = "italic", color = "grey40")
+    )
+)
+
+set.seed(202425)
+
+data_path <- "data/state_PA.csv"
+```
+
+```{r}
+#| label: data-loading
+#| include: false
+
+hmda_raw <- read_csv(data_path, show_col_types = FALSE)
+```
+
+## 1. Initial Data Exploration
+
+```{r}
+#| label: hidden-data-exploration
+#| include: false
+
+dim(hmda_raw)
+names(hmda_raw)
+glimpse(hmda_raw)
+
+# Check for parsing issues
+parse_issues <- problems(hmda_raw)
+if(nrow(parse_issues) > 0) {
+  print(paste("Parsing issues detected:", nrow(parse_issues), "rows affected"))
+  head(parse_issues)
+}
+```
+
+#### 1.1 Raw Data
+
+Only a sample is included here due to the large size of the data. When examining the raw data initially, we used the full dataset.
+
+```{r}
+#| label: visible-data-exploration
+#| echo: false
+#| message: false
+
+# Show a random sample
+datatable(
+  hmda_raw %>% slice_sample(n = 1000),
+  caption = "Random sample of 1,000 rows from full dataset"
+)
+```
+
+#### 1.2 Data summary
+
+```{r}
+#| label: data-summary
+#| echo: false
+
+skim_raw <- skim(hmda_raw)
+skim_df <- as.data.frame(skim_raw)
+
+# Overview line
+cat("Dataset:", nrow(hmda_raw), "rows x", ncol(hmda_raw), "columns\n")
+
+# Character variables
+skim_char <- skim_df %>%
+  filter(skim_type == "character") %>%
+  select(skim_variable, n_missing, complete_rate, 
+         starts_with("character.")) %>%
+  rename_with(~ gsub("character\\.", "", .), starts_with("character."))
+
+cat("\n**Variable type: character**\n")
+datatable(skim_char,
+          colnames = c("Variable", "N Missing", "Complete Rate", 
+                       "Min Length", "Max Length", "Empty", "N Unique", "Whitespace"),
+          caption = "Character Variables",
+          options = list(pageLength = 15, scrollX = TRUE),
+          rownames = FALSE) %>%
+  formatRound("complete_rate", 2)
+
+# Logical variables — NaN in mean arises when a column is entirely NA,
+# so mean(NA) = NaN. These are HMDA fields like balloon_payment that are 
+# coded "not applicable" (1111) and parsed as NA.
+skim_log <- skim_df %>%
+  filter(skim_type == "logical") %>%
+  select(skim_variable, n_missing, complete_rate,
+         starts_with("logical.")) %>%
+  rename_with(~ gsub("logical\\.", "", .), starts_with("logical."))
+
+cat("\n<b>Variable type: logical</b>\n")
+cat("<i>Note: NaN values in the 'mean' column indicate columns that are entirely NA — these are structural fields (e.g., balloon_payment, negative_amortization) where HMDA codes all values as 'not applicable', causing them to be parsed as logical NA rather than meaningful TRUE/FALSE.</i>\n\n")
+kable(skim_log, digits = 2) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+
+# Numeric variables
+skim_num <- skim_df %>%
+  filter(skim_type == "numeric") %>%
+  select(skim_variable, n_missing, complete_rate,
+         starts_with("numeric.")) %>%
+  rename_with(~ gsub("numeric\\.", "", .), starts_with("numeric."))
+
+cat("\n**Variable type: numeric**\n")
+datatable(skim_num,
+          colnames = c("Variable", "N Missing", "Complete Rate",
+                       "Mean", "SD", "Min", "P25", "Median", "P75", "Max", "Hist"),
+          caption = "Numeric Variables",
+          options = list(pageLength = 15, scrollX = TRUE),
+          rownames = FALSE) %>%
+  formatRound(c("complete_rate", "mean", "sd", "p0", "p25", "p50", "p75", "p100"), 2)
+```
+
+This data summary reveals that many variables have high missingness (loan_to_value_ratio \~28%, interest_rate \~33%, debt_to_income_ratio \~30%). Much of this is structural - "Exempt" for refinance loans rather than true missing data. Key variables for our analysis (action_taken, income, loan_amount, demographics) have excellent coverage (0% missing).
+
+Will now systematically identify which variables are viable for modeling.
+
+#### 1.3 Initial Observations
+
+-   446,527 mortgage applications in Pennsylvania 2024
+-   99 variables covering demographics, financials, loan characteristics, outcomes
+-   Minor parsing issues in 291 rows (0.07%). ethnicity/race fields with unexpected codes
+-   Will be addressed during cleaning
+
+## 2. Missingness analysis
+
+#### 2.1 Missingness Summary
+
+```{r}
+#| label: missingness-summary
+#| echo: false
+
+missing_summary <- hmda_raw %>%
+  summarise(across(everything(), ~sum(is.na(.)))) %>%
+  pivot_longer(everything(), names_to = "variable", values_to = "n_missing") %>%
+  mutate(
+    pct_missing = (n_missing / nrow(hmda_raw)) * 100,
+    n_present = nrow(hmda_raw) - n_missing
+  ) %>%
+  arrange(desc(pct_missing))
+
+missing_summary %>%
+  filter(pct_missing > 50) %>%
+  ggplot(aes(x = reorder(variable, pct_missing), y = pct_missing, fill = pct_missing)) +
+  geom_col() +
+  coord_flip(ylim = c(50, 100)) +
+  scale_y_continuous(breaks = seq(50, 100, 10)) +
+  scale_fill_gradient(low = "#56B4E9", high = "#008080", guide = "none") +
+  labs(title = "Variables with >50% Missing Data",
+       x = NULL, y = "% Missing")
+```
+
+Many of the variables with high levels of missingness are conditionally irrelevant rather than substantively important. In many cases, these variables are only applicable in specific situations; for example, the co-applicant race variable is recorded as missing when no co-applicant is present, and the variable indicating 5 reported ethnicities from the co-applicants is rarely selected, because it is only selected when the individuals included in the co-applicants are from 5 different ethnicities, which is highly unlikely in this case. As a result, the missing values do not reflect data quality concerns but rather originate from the structure of the HMDA reporting framework.
+
+#### 2.2 Check for Structural Missingness
+
+The next cell tests whether "missing" values are legitimately not applicable (structural) vs. actual data quality issues. We check:
+
+1.  Are co-applicant fields missing only when there's no co-applicant?
+2.  Is property value/LTV missing more for refinance loans (where new appraisals aren't required)?
+3.  Are denial reasons missing only for non-denied loans?
+
+This helps us distinguish information (structural NAs) from data problems (random NAs).
+
+```{r}
+#| label: structural-missingness
+#| echo: false
+
+# Table 1: Co-applicant
+hmda_raw %>%
+  mutate(
+    has_coapplicant = if_else(`co-applicant_sex` == 5, 0, 1),
+    has_coapplicant = if_else(has_coapplicant == 1, "Yes", "No")
+  ) %>%
+  group_by(has_coapplicant) %>%
+  summarise(
+    n = n(),
+    pct_missing_coapplicant_age = mean(is.na(`co-applicant_age_above_62`)) * 100,
+    pct_missing_coapplicant_race = mean(is.na(`co-applicant_race-2`)) * 100
+  ) %>%
+  kable(
+    col.names = c("Has Co-applicant", "N", "Missing Age (%)", "Missing Race (%)"),
+    digits = 1,
+    format.args = list(big.mark = ","),
+    caption = "Co-applicant Missingness"
+  ) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+
+# Table 2: Purchase loans
+hmda_raw %>%
+  mutate(
+    is_purchase = if_else(loan_purpose == 1, 1, 0),
+    is_purchase = if_else(is_purchase == 1, "Purchase", "Other")
+  ) %>%
+  group_by(is_purchase) %>%
+  summarise(
+    n = n(),
+    pct_missing_property_value = mean(is.na(property_value) | property_value == "Exempt") * 100,
+    pct_missing_ltv = mean(is.na(loan_to_value_ratio) | loan_to_value_ratio == "Exempt") * 100
+  ) %>%
+  kable(
+    col.names = c("Loan Purpose", "N", "Missing Property Value (%)", "Missing LTV (%)"),
+    digits = 1,
+    format.args = list(big.mark = ","),
+    caption = "Purchase Loan Missingness"
+  ) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+
+# Table 3: Denials
+hmda_raw %>%
+  mutate(
+    is_denied = if_else(action_taken == 3, 1, 0),
+    is_denied = if_else(is_denied == 1, "Denied", "Not Denied")
+  ) %>%
+  group_by(is_denied) %>%
+  summarise(
+    n = n(),
+    pct_missing_denial_reason = mean(is.na(`denial_reason-1`)) * 100
+  ) %>%
+  kable(
+    col.names = c("Application Status", "N", "Missing Denial Reason (%)"),
+    digits = 1,
+    format.args = list(big.mark = ","),
+    caption = "Denial Reason Missingness"
+  ) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+The analysis confirms much of the missingness is **structural** (data legitimately not applicable):
+
+-   **Co-applicant fields**: 100% missing for single applicants (57% of sample) - this is information, not missing data
+-   **Property value/LTV**: Higher missingness for refinance loans (don't always require new appraisals)
+-   **Denial reasons**: 82% missing because only populated for denied loans
+
+**Implication for modeling**: Cannot simply drop rows with NAs. Must handle missingness based on loan context - create flags like `has_coapplicant`, handle "Exempt" values, and distinguish structural from random missingness.
+
+Some legitimate data quality issues remain (e.g., 10% of denied loans missing denial reason, 35% of purchase loans missing LTV), but these are manageable.
+
+#### 2.3 Fairness: Checking missingness by demographics
+
+Testing whether data quality varies systematically by race/ethnicity i.e. if minorities have higher missingness in financial variables, this itself is evidence of disparate data collection/reporting.
+
+```{r}
+#| label: missingness-by-demographics
+#| echo: false
+
+hmda_raw %>%
+  filter(!is.na(derived_race)) %>%
+  group_by(derived_race) %>%
+  summarise(
+    n = n(),
+    pct_missing_dti = round(mean(is.na(debt_to_income_ratio) | debt_to_income_ratio == "Exempt") * 100, 1),
+    pct_missing_ltv = round(mean(is.na(loan_to_value_ratio) | loan_to_value_ratio == "Exempt") * 100, 1),
+    pct_missing_property_value = round(mean(is.na(property_value) | property_value == "Exempt") * 100, 1),
+    pct_missing_income = round(mean(is.na(income) | income == 0) * 100, 1)
+  ) %>%
+  arrange(desc(n)) %>%
+  datatable(
+    colnames = c("Race", "N", "Missing DTI (%)", "Missing LTV (%)", 
+                 "Missing Property Value (%)", "Missing Income (%)"),
+    caption = "Missingness of Key Variables by Race",
+    options = list(pageLength = 10, dom = 't'),
+    rownames = FALSE
+  ) %>%
+  formatCurrency("n", currency = "", digits = 0, mark = ",")
+```
+
+The "Race Not Available" group is clearly problematic. Nearly half don't report income, likely indicating incomplete applications or data quality issues. These might be applications that were never seriously processed.
+
+Among identified racial groups, disparities are **modest but present**. Black applicants show 4pp higher DTI (debt to income ratio) missingness and 2.6pp higher income missingness. Not massive, but suggests slightly worse data completeness. It could reflect both applicant-side factors (incomplete applications) and lender-side factors (less thorough processing).
+
+**For modeling:** The "Race Not Available" group may need to be handled separately or excluded. Among other groups, missingness patterns are similar enough that you can proceed with unified approach.
+
+#### 2.4 Variable Selection post missigness analysis
+
+Based on missingness analysis and research question requirements, we retain variables meeting these criteria:
+
+**Must keep (regardless of missingness):** - **Outcome variable**: `action_taken` (0% missing) - **Protected characteristics**: race, ethnicity, sex, age (required for fairness analysis) - **Core financial metrics**: income, loan_amount (0% missing)
+
+**Keep despite some missingness:** - **DTI, LTV, property_value**: 20-35% missing but critical underwriting factors - **Interest rate, rate spread**: Moderate missingness, important pricing indicators - **Co-applicant fields**: Structural missingness (only applicable when co-applicant exists)
+
+**Drop:** - Variables \>95% missing (multiple race fields, aus-2 through aus-5, denial reasons 2-4) - Exotic loan features (balloon payment, negative amortization - mostly 1111 "not applicable") - Origination cost details (high missingness, secondary importance)
+
+**Geographic variables**: Retain census tract identifiers and tract-level demographics (population, minority %, median income) for neighborhood analysis.
+
+This reduces from 99 to \~30 variables focused on approval determinants and fairness analysis. This will improve our models (less noise) and help avoid curse of dimensionality
+
+```{r}
+#| label: select-viable-variables
+
+viable_vars <- c(
+  # Outcome
+  "action_taken",
+  
+  # Demographics (protected classes)
+  "derived_race", "derived_ethnicity", "derived_sex",
+  "applicant_race-1", "applicant_ethnicity-1", "applicant_sex", "applicant_age",
+  
+  # Co-applicant presence
+  "co-applicant_sex", "co-applicant_age",
+  
+  # Financial capacity
+  "income", "loan_amount", "property_value", 
+  "debt_to_income_ratio", "loan_to_value_ratio",
+  
+  # Loan characteristics
+  "loan_type", "loan_purpose", "lien_status", 
+  "interest_rate", "rate_spread", "loan_term",
+  
+  # Property characteristics
+  "occupancy_type", "construction_method", "total_units",
+  
+  # Geographic
+  "census_tract", "county_code",
+  "tract_population", "tract_minority_population_percent",
+  "ffiec_msa_md_median_family_income", "tract_to_msa_income_percentage",
+  
+  # Lender
+  "lei"
+)
+
+hmda_viable <- hmda_raw %>%
+  select(all_of(viable_vars))
+
+dim(hmda_viable)
+```
+
+## 3. Clean dataset + Target Variables
+
+#### 3.1 Filter to relevant applications
+
+```{r}
+#| label: filter-applications
+
+hmda_clean <- hmda_viable %>%
+  filter(
+    action_taken %in% c(1, 2, 3, 4, 5),
+    !is.na(income), 
+    income > 0
+  )
+```
+
+```{r}
+#| label: filtering-summary
+#| echo: false
+
+tibble(
+  Metric = c("Original rows", "After filtering", "Rows removed"),
+  Count = c(nrow(hmda_viable), nrow(hmda_clean), nrow(hmda_viable) - nrow(hmda_clean)),
+  Percentage = c(100, round(nrow(hmda_clean)/nrow(hmda_viable)*100, 1), 
+                 round((nrow(hmda_viable) - nrow(hmda_clean))/nrow(hmda_viable)*100, 1))
+) %>%
+  kable(
+    col.names = c("Metric", "Count", "%"),
+    format.args = list(big.mark = ","),
+    caption = "Filtering Summary"
+  ) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+#### 3.2 Create binary outcome variable
+
+A binary outcome variable is constructed to capture whether a loan application was successful or not. Applications were either approved and accepted or approved but not accepted by the applicants, which are coded as successful (1). On the other hand, denied, withdrawn and incomplete applications are coded as unsuccessful (0). Other edge cases and impractical codes have been filtered out before this step.
+
+```{r}
+#| label: create-outcome-variable
+
+hmda_clean <- hmda_clean %>%
+  mutate(
+    approved = case_when(
+      action_taken %in% c(1, 2) ~ 1,
+      action_taken %in% c(3, 4, 5) ~ 0,
+      TRUE ~ NA_real_
+    ),
+    outcome_detail = case_when(
+      action_taken == 1 ~ "Approved (accepted)",
+      action_taken == 2 ~ "Approved (not accepted)",
+      action_taken == 3 ~ "Denied",
+      action_taken == 4 ~ "Withdrawn",
+      action_taken == 5 ~ "Incomplete",
+      TRUE ~ NA_character_
+    )
+  )
+
+# Calculate percentages for pack_rows headers
+outcome_summary <- hmda_clean %>%
+  dplyr::count(approved) %>%
+  mutate(pct = n / sum(n) * 100)
+
+pct_successful <- outcome_summary %>% filter(approved == 1) %>% pull(pct)
+pct_unsuccessful <- outcome_summary %>% filter(approved == 0) %>% pull(pct)
+```
+
+```{r}
+#| label: outcome-variable-breakdown
+#| echo: false
+
+hmda_clean %>%
+  dplyr::count(approved, outcome_detail) %>%
+  mutate(pct = n / sum(n) * 100) %>%
+  arrange(desc(approved), desc(n)) %>%
+  select(outcome_detail, n, pct) %>%
+  kable(
+    col.names = c("Outcome Detail", "N", "%"),
+    digits = 1,
+    format.args = list(big.mark = ","),
+    caption = "Distribution of Application Outcomes"
+  ) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE) %>%
+  pack_rows(sprintf("Successful (%.1f%%)", pct_successful), 1, 2) %>%
+  pack_rows(sprintf("Unsuccessful (%.1f%%)", pct_unsuccessful), 3, 5)
+```
+
+An incomplete application is where details are requested but not given, so it leads to an unsuccessful final outcome.
+
+We included "incomplete" applications as unsuccessful because minorities have higher incomplete rates (Black 2.3% vs White 1.3%). This could capture discrimination - e.g., lenders requesting more burdensome documentation from minority applicants, leading them to fail to meet requirements. Excluding these would miss a potential pathway through which discrimination operates.
+
+These results are useful as a baseline for interpreting further results.
+
+#### 3.3 Check outcome variable for different deomgraphics
+
+We examine approval rates at a descriptive level, assessing how mortgage approval outcomes differ across different demographic groups, focusing on race, ethnicity and sex.
+
+```{r}
+#| label: approval-rates-by-demographics
+#| echo: false
+
+approval_by_race <- hmda_clean %>%
+  group_by(derived_race) %>%
+  summarise(
+    n = n(),
+    n_approved = sum(approved),
+    approval_rate = round(mean(approved) * 100, 1)
+  ) %>%
+  arrange(desc(n))
+
+datatable(approval_by_race, 
+          colnames = c("Race", "N", "Approved", "Approval Rate (%)"),
+          caption = "Approval Rates by Race",
+          options = list(pageLength = 10, dom = 't'), rownames = FALSE)
+
+approval_by_ethnicity <- hmda_clean %>%
+  group_by(derived_ethnicity) %>%
+  summarise(
+    n = n(),
+    n_approved = sum(approved),
+    approval_rate = round(mean(approved) * 100, 1)
+  ) %>%
+  arrange(desc(n))
+
+datatable(approval_by_ethnicity,
+          colnames = c("Ethnicity", "N", "Approved", "Approval Rate (%)"),
+          caption = "Approval Rates by Ethnicity",
+          options = list(pageLength = 10, dom = 't'), rownames = FALSE)
+
+approval_by_sex <- hmda_clean %>%
+  group_by(derived_sex) %>%
+  summarise(
+    n = n(),
+    n_approved = sum(approved),
+    approval_rate = round(mean(approved) * 100, 1)
+  ) %>%
+  arrange(desc(n))
+
+datatable(approval_by_sex,
+          colnames = c("Sex", "N", "Approved", "Approval Rate (%)"),
+          caption = "Approval Rates by Sex",
+          options = list(pageLength = 10, dom = 't'), rownames = FALSE)
+
+approval_by_race %>%
+  filter(derived_race %in% c("White", "Black or African American", "Asian")) %>%
+  mutate(race_short = case_when(
+    derived_race == "White" ~ "White",
+    derived_race == "Black or African American" ~ "Black",
+    derived_race == "Asian" ~ "Asian"
+  )) %>%
+  ggplot(aes(x = reorder(derived_race, approval_rate), y = approval_rate, fill = race_short)) +
+  geom_col() +
+  geom_text(aes(label = sprintf("%.1f%%", approval_rate)), 
+            hjust = -0.2, size = 4) +
+  coord_flip() +
+  ylim(0, 100) +
+  scale_fill_manual(values = c("Asian" = "#E69F00", "Black" = "#56B4E9", "White" = "#CC79A7"), guide = "none") +
+  labs(title = "Approval Rates by Race (Top 3 Groups)",
+       x = NULL, y = "Approval Rate (%)")
+```
+
+Substantial disparities exist across demographic groups:
+
+**Race (largest disparities):** - White: 66.7% approval - Asian: 62.8% approval\
+- **Black: 49.4% approval** → **17.3 percentage point gap** vs. White - Native American: 44.1%, Pacific Islander: 43.6%
+
+**Ethnicity:** - Not Hispanic: 65.2% approval - Hispanic: 57.1% approval → 8.1pp gap
+
+**Sex (minimal disparities):** - Joint applications: 71.1% approval (11pp premium - dual income effect) - Male: 60.3% approval - Female: 59.5% approval → only 0.8pp difference. joint applications signal lower risk.
+
+**Implication:** Race is the dominant dimension of inequality in mortgage approval outcomes. The 17.3pp Black-White gap motivates our focus on testing whether this disparity persists after controlling for financial characteristics, and whether approval criteria are applied differently across racial groups.
+
+## 4. Feature Engineering
+
+#### 4.1 Demographic features
+
+**Methodological note on categorization:** We collapse small racial groups (Native American, Pacific Islander, multiracial) into "Other" for statistical power. This is standard practice but has limitations - it treats diverse groups as monolithic and may obscure specific patterns of discrimination affecting these populations. Our primary analysis focuses on Black-White disparities (the largest and most documented gap), with Hispanic ethnicity analyzed separately. This approach follows HMDA research conventions but should not be interpreted as diminishing the importance of other marginalized groups' experiences.
+
+```{r}
+#| label: clean-demographic-variables
+
+hmda_clean <- hmda_clean %>%
+  mutate(
+    race = case_when(
+      derived_race == "White" ~ "White",
+      derived_race == "Black or African American" ~ "Black",
+      derived_race == "Asian" ~ "Asian",
+      derived_race == "American Indian or Alaska Native" ~ "Other",
+      derived_race == "Native Hawaiian or Other Pacific Islander" ~ "Other",
+      derived_race == "2 or more minority races" ~ "Other",
+      derived_race == "Race Not Available" ~ "Not provided",
+      TRUE ~ "Other"
+    ),
+    
+    ethnicity = case_when(
+      derived_ethnicity == "Hispanic or Latino" ~ "Hispanic",
+      derived_ethnicity == "Not Hispanic or Latino" ~ "Not Hispanic",
+      derived_ethnicity == "Ethnicity Not Available" ~ "Not provided",
+      TRUE ~ "Other"
+    ),
+    
+    sex = case_when(
+      derived_sex == "Male" ~ "Male",
+      derived_sex == "Female" ~ "Female",
+      derived_sex == "Joint" ~ "Joint",
+      derived_sex == "Sex Not Available" ~ "Not provided",
+      TRUE ~ "Other"
+    ),
+    
+    age_numeric = case_when(
+      applicant_age == "<25" ~ 22,
+      applicant_age == "25-34" ~ 30,
+      applicant_age == "35-44" ~ 40,
+      applicant_age == "45-54" ~ 50,
+      applicant_age == "55-64" ~ 60,
+      applicant_age == "65-74" ~ 70,
+      applicant_age == ">74" ~ 77,
+      TRUE ~ NA_real_
+    ),
+    
+    is_black = if_else(race == "Black", 1, 0),
+    is_hispanic = if_else(ethnicity == "Hispanic", 1, 0),
+    is_white = if_else(race == "White", 1, 0),
+    is_asian = if_else(race == "Asian", 1, 0)
+  )
+
+```
+
+```{r}
+#| label: demographics-table
+#| echo: false
+
+# Combine demographic distributions into one table
+bind_rows(
+  hmda_clean %>% 
+    dplyr::count(race) %>% 
+    mutate(pct = n / sum(n) * 100, Variable = "Race") %>%
+    rename(Category = race),
+  
+  hmda_clean %>% 
+    dplyr::count(ethnicity) %>% 
+    mutate(pct = n / sum(n) * 100, Variable = "Ethnicity") %>%
+    rename(Category = ethnicity),
+  
+  hmda_clean %>% 
+    dplyr::count(sex) %>% 
+    mutate(pct = n / sum(n) * 100, Variable = "Sex") %>%
+    rename(Category = sex)
+) %>%
+  select(Category, n, pct) %>%  # Remove Variable column completely
+  kable(
+    col.names = c("Category", "N", "%"),
+    digits = 1,
+    format.args = list(big.mark = ","),
+    caption = "Demographic Distributions"
+  ) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE) %>%
+  pack_rows("Race", 1, 5) %>%
+  pack_rows("Ethnicity", 6, 8) %>%
+  pack_rows("Sex", 9, 12)
+```
+
+```{r}
+#| label: age-summary-statistics
+#| echo: false
+
+hmda_clean %>%
+  summarise(
+    `Min` = min(age_numeric, na.rm = TRUE),
+    `Q1` = quantile(age_numeric, 0.25, na.rm = TRUE),
+    `Median` = median(age_numeric, na.rm = TRUE),
+    `Mean` = mean(age_numeric, na.rm = TRUE),
+    `Q3` = quantile(age_numeric, 0.75, na.rm = TRUE),
+    `Max` = max(age_numeric, na.rm = TRUE),
+    `Missing` = sum(is.na(age_numeric))
+  ) %>%
+  kable(
+    digits = 1,
+    format.args = list(big.mark = ","),
+    caption = "Age Distribution (Numeric Midpoints)"
+  ) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+#### 4.2 Transform financial variables
+
+This cell transforms financial variables for modeling:
+
+**Log transformations:** Income, loan amount, property value are right-skewed (few very large values). Log transformation normalizes distributions and reduces influence of extreme outliers.
+
+**Handling categorical ranges:** DTI and LTV are sometimes reported as ranges ("20%-\<30%") rather than exact values. We convert to numeric midpoints (e.g., "20%-\<30%" → 25). "Exempt" coded as NA (structural missingness for refinance loans).
+
+**Creating ratio variables:**
+
+\- `loan_to_income`: Measures loan size relative to annual income (affordability indicator)
+
+\- `high_ltv`: Binary flag for loans \>80% loan-to-value (higher risk)
+
+\- `high_dti`: Binary flag for debt-to-income \>43% (conventional underwriting threshold)
+
+These transformations prepare variables for regression while preserving their economic interpretation.
+
+```{r}
+#| label: clean-financial-variables
+#| warning: false
+
+hmda_clean <- hmda_clean %>%
+  mutate(
+    income_log = log(income + 1),
+    
+    loan_amount_clean = as.numeric(loan_amount),
+    loan_amount_log = log(loan_amount_clean + 1),
+    
+    property_value_clean = case_when(
+      property_value == "Exempt" ~ NA_real_,
+      is.na(property_value) ~ NA_real_,
+      TRUE ~ as.numeric(property_value)
+    ),
+    property_value_log = log(property_value_clean + 1),
+    
+    loan_to_income = loan_amount_clean / (income * 1000),
+    
+    dti_numeric = case_when(
+      debt_to_income_ratio == "Exempt" ~ NA_real_,
+      debt_to_income_ratio == "<20%" ~ 15,
+      debt_to_income_ratio == "20%-<30%" ~ 25,
+      debt_to_income_ratio == "30%-<36%" ~ 33,
+      debt_to_income_ratio %in% c(
+        "36", "37", "38", "39", "40", "41", "42", "43"
+      ) ~ as.numeric(debt_to_income_ratio),
+      debt_to_income_ratio == "50%-60%" ~ 55,
+      debt_to_income_ratio == ">60%" ~ 65,
+      TRUE ~ NA_real_
+    ),
+    
+    ltv_numeric = case_when(
+      loan_to_value_ratio == "Exempt" ~ NA_real_,
+      is.na(loan_to_value_ratio) ~ NA_real_,
+      TRUE ~ pmin(as.numeric(loan_to_value_ratio), 100)
+    ),
+    
+    high_ltv = if_else(ltv_numeric > 80 & !is.na(ltv_numeric), 1, 0),
+    high_dti = if_else(dti_numeric > 43 & !is.na(dti_numeric), 1, 0)
+  )
+```
+
+```{r}
+#| label: financial-variables-summary
+#| echo: false
+
+hmda_clean %>%
+  select(income_log, loan_amount_log, loan_to_income, dti_numeric, ltv_numeric) %>%
+  summarise(across(everything(), list(
+    Min = ~min(., na.rm = TRUE),
+    Q1 = ~quantile(., 0.25, na.rm = TRUE),
+    Median = ~median(., na.rm = TRUE),
+    Mean = ~mean(., na.rm = TRUE),
+    Q3 = ~quantile(., 0.75, na.rm = TRUE),
+    Max = ~max(., na.rm = TRUE),
+    Missing = ~sum(is.na(.))
+  ))) %>%
+  pivot_longer(everything(), names_to = "stat", values_to = "value") %>%
+  separate(stat, into = c("Variable", "Statistic"), sep = "_(?=[^_]+$)") %>%
+  pivot_wider(names_from = Statistic, values_from = value) %>%
+  mutate(Variable = case_when(
+    Variable == "income_log" ~ "Income (log)",
+    Variable == "loan_amount_log" ~ "Loan Amount (log)",
+    Variable == "loan_to_income" ~ "Loan-to-Income Ratio",
+    Variable == "dti_numeric" ~ "Debt-to-Income (%)",
+    Variable == "ltv_numeric" ~ "Loan-to-Value (%)",
+    TRUE ~ Variable
+  )) %>%
+  kable(
+    digits = 2,
+    format.args = list(big.mark = ","),
+    caption = "Summary Statistics for Financial Variables"
+  ) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+#### 4.3 Feature Engineering: Loan Characteristics
+
+Raw HMDA codes for loan type and purpose are numeric (e.g., loan_type = 1, 2, 3...). This cell recodes them into interpretable categorical variables for modeling.
+
+**Key variables created:**
+
+- `loan_type_clean`: Distinguishes Conventional vs. government-backed (FHA/VA) loans, each have different underwriting standards and approval rates
+
+-   `loan_purpose_clean`: Purchase vs. refinance vs. cash-out refinance ; different risk profiles
+
+- `has_coapplicant`: Binary indicator for joint applications (we saw these have 11pp higher approval)
+
+- `occupancy_primary`: Owner-occupied vs. investment/second home - primary residence is lower risk
+
+These categorical variables will be included as controls in regression models to isolate the effect of demographics on approval.
+
+```{r}
+#| label: loan-characteristics
+
+hmda_clean <- hmda_clean %>%
+  mutate(
+    loan_type_clean = case_when(
+      loan_type == 1 ~ "Conventional",
+      loan_type == 2 ~ "FHA",
+      loan_type == 3 ~ "VA",
+      loan_type == 4 ~ "FSA/RHS",
+      TRUE ~ "Other"
+    ),
+    
+    loan_purpose_clean = case_when(
+      loan_purpose == 1 ~ "Purchase",
+      loan_purpose == 2 ~ "Refinance",
+      loan_purpose == 31 ~ "Cash-out refinance",
+      loan_purpose == 32 ~ "Home improvement",
+      loan_purpose == 4 ~ "Other purpose",
+      TRUE ~ "Other"
+    ),
+    
+    occupancy_primary = if_else(occupancy_type == 1, 1, 0),
+    
+    has_coapplicant = if_else(`co-applicant_sex` != 5, 1, 0)
+  )
+```
+
+```{r}
+#| label: loan-characteristics-tables
+#| echo: false
+
+hmda_clean %>% dplyr::count(loan_type_clean) %>%
+  rename(`Loan Type` = loan_type_clean, Count = n) %>%
+  kable() %>% kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+
+hmda_clean %>% dplyr::count(loan_purpose_clean) %>%
+  rename(`Loan Purpose` = loan_purpose_clean, Count = n) %>%
+  kable() %>% kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+
+hmda_clean %>% dplyr::count(has_coapplicant) %>%
+  rename(`Has Co-applicant` = has_coapplicant, Count = n) %>%
+  kable() %>% kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+
+hmda_clean %>% dplyr::count(occupancy_primary) %>%
+  rename(`Primary Occupancy` = occupancy_primary, Count = n) %>%
+  kable() %>% kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+#### 4.4 Engineer geographic context
+
+We use tract-level Census data (already in HMDA) to characterize neighborhood context:
+
+**Tract income level:** Census tracts are classified relative to their MSA median income:
+
+-   Low income: \<80% of MSA median
+
+<!-- -->
+
+-   Moderate income: 80-120% of MSA median
+
+-   High income: \>120% of MSA median
+
+This captures whether applicants live in poor vs. affluent neighborhoods (independent of their personal income).
+
+**High minority tract:** Binary flag for tracts where \>50% of residents are racial/ethnic minorities. Tests for spatial segregation effects - do minority neighborhoods face systematic barriers even after controlling for applicant characteristics?
+
+These variables allow us to potentially test for redlining patterns and disentangle individual-level vs. neighborhood-level discrimination.
+
+```{r}
+#| label: geographic-features
+
+hmda_clean <- hmda_clean %>%
+  mutate(
+    tract_income_level = case_when(
+      tract_to_msa_income_percentage < 80 ~ "Low income",
+      tract_to_msa_income_percentage >= 80 & tract_to_msa_income_percentage < 120 ~ "Moderate income",
+      tract_to_msa_income_percentage >= 120 ~ "High income",
+      TRUE ~ NA_character_
+    ),
+    
+    tract_high_minority = if_else(tract_minority_population_percent > 50, 1, 0)
+  )
+```
+
+```{r}
+#| label: geographic-features-tables
+#| echo: false
+
+hmda_clean %>%
+  group_by(tract_income_level) %>%
+  summarise(
+    n = n(),
+    approval_rate = mean(approved) * 100,
+    pct_minority = mean(tract_minority_population_percent)
+  ) %>%
+  kable(col.names = c("Tract Income Level", "N", "Approval Rate (%)", "Mean Minority Pop. (%)"),
+        caption = "Approval Rates and Demographics by Tract Income Level",
+        digits = 1,
+        format.args = list(big.mark = ",")) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+
+hmda_clean %>% dplyr::count(tract_high_minority) %>%
+  mutate(tract_high_minority = if_else(tract_high_minority == 1, "Yes (>50%)", "No (≤50%)")) %>%
+  rename(`High Minority Tract` = tract_high_minority, Count = n) %>%
+  kable(caption = "Applications by High Minority Tract Status",
+        format.args = list(big.mark = ",")) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+The geographic analysis reveals complex patterns of spatial inequality:
+
+**Neighborhood income matters:** Applicants in low-income tracts face 9.7pp lower approval rates (56.7%) compared to high-income tracts (66.4%), even before accounting for individual characteristics.
+
+**Residential segregation:** Low-income neighborhoods have 46% minority populations compared to 18% in high-income areas - evidence of persistent spatial sorting along racial lines.
+
+**Disentangling individual vs. contextual effects:** The data shows minorities are concentrated in disadvantaged neighborhoods that also have lower approval rates.
+
+This creates an analytical challenge: - Are Black applicants denied because of their race (individual discrimination)? - Or because they live in low-income neighborhoods (spatial sorting + neighborhood stigma)? - Or because lenders discriminate against minority neighborhoods themselves (redlining)?
+
+Our regression models must include both **individual demographics** and **neighborhood controls** to separate these mechanisms. Finding racial disparities that persist after controlling for neighborhood context would provide stronger evidence of direct discrimination rather than just geographic selection.
+
+#### 4.5 Feature set summary
+```{r}
+#| label: feature-set-summary
+#| echo: false
+
+modeling_vars <- c(
+  # Outcome
+  "approved",
+  
+  # Demographics
+  "race", "ethnicity", "sex", "age_numeric",
+  "is_black", "is_white", "is_asian", "is_hispanic",
+  
+  # Financial
+  "income_log", "loan_amount_log", "property_value_log", 
+  "loan_to_income", "dti_numeric", "ltv_numeric",
+  "high_ltv", "high_dti",
+  
+  # Loan characteristics
+  "loan_type_clean", "loan_purpose_clean", 
+  "occupancy_primary", "has_coapplicant",
+  
+  # Geographic
+  "tract_income_level", "tract_high_minority",
+  "tract_minority_population_percent"
+)
+
+tibble(
+  Category = c("Demographics", "Financial", "Loan Characteristics", "Geographic", "Total"),
+  Count = c(
+    sum(grepl("race|ethnicity|sex|age|is_", modeling_vars)),
+    sum(grepl("income|loan|ltv|dti|property", modeling_vars)),
+    sum(grepl("loan_type|loan_purpose|occupancy|coapplicant", modeling_vars)),
+    sum(grepl("tract", modeling_vars)),
+    length(modeling_vars)
+  )
+) %>%
+  kable(caption = "Modeling Variables by Category") %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE) %>%
+  row_spec(5, bold = TRUE)
+```
+```{r}
+#| label: feature-summary-numeric
+#| echo: false
+
+skim_model_df <- as.data.frame(skim(hmda_clean %>% select(all_of(modeling_vars))))
+
+skim_m_num <- skim_model_df %>%
+  filter(skim_type == "numeric") %>%
+  select(skim_variable, n_missing, complete_rate,
+         starts_with("numeric.")) %>%
+  rename_with(~ gsub("numeric\\.", "", .), starts_with("numeric."))
+
+datatable(skim_m_num,
+  colnames = c("Variable", "N Missing", "Complete Rate",
+               "Mean", "SD", "Min", "P25", "Median", "P75", "Max", "Distribution"),
+  caption = "Summary Statistics for Numeric Modeling Variables",
+  options = list(pageLength = 25, scrollX = TRUE, dom = 'tip'),
+  rownames = FALSE) %>%
+  formatRound(c("complete_rate", "mean", "sd", "p0", "p25", "p50", "p75", "p100"), 2)
+```
+
+## 5. Exploratory Data Analysis
+
+#### 5.1 Univariate distributions
+
+```{r}
+#| label: univariate-distributions
+
+# Univariate distributions
+
+p1 <- ggplot(hmda_clean, aes(x = income_log)) +
+  geom_histogram(bins = 50, fill = "steelblue", alpha = 0.7) +
+  labs(title = "Income Distribution (log scale)", x = "Log(Income)", y = "Count") +
+  theme_minimal()
+
+p2 <- ggplot(hmda_clean, aes(x = loan_amount_log)) +
+  geom_histogram(bins = 50, fill = "darkgreen", alpha = 0.7) +
+  labs(title = "Loan Amount Distribution (log scale)", x = "Log(Loan Amount)", y = "Count") +
+  theme_minimal()
+
+p3 <- ggplot(hmda_clean %>% filter(!is.na(ltv_numeric)), aes(x = ltv_numeric)) +
+  geom_histogram(bins = 50, fill = "coral", alpha = 0.7) +
+  labs(title = "Loan-to-Value Ratio", x = "LTV (%)", y = "Count") +
+  theme_minimal()
+
+p4 <- ggplot(hmda_clean %>% filter(!is.na(dti_numeric)), aes(x = dti_numeric)) +
+  geom_histogram(bins = 30, fill = "purple", alpha = 0.7) +
+  labs(title = "Debt-to-Income Ratio", x = "DTI (%)", y = "Count") +
+  theme_minimal()
+
+(p1 | p2) / (p3 | p4)
+```
+
+**Income and loan amounts** show approximately normal distributions after log transformation - confirming the appropriateness of log-transforms for reducing skewness in regression models.
+
+**LTV distribution** is heavily right-skewed with concentration around 75-90% (common for first-time buyers and refinances requiring mortgage insurance at \>80%). The spike near 100% suggests high-leverage borrowers who may face higher scrutiny.
+
+**DTI distribution** reflects discretized underwriting thresholds rather than continuous variation with clusters at 25%, 33%, and 36-43% correspond to conventional lending standards. The traditional 43% qualified mortgage threshold is visible as a boundary. Note that DTI was reported categorically and converted to midpoints, explaining the stepped pattern.
+
+All distributions appear reasonable with no extreme outlirs that would distort modeling. The data is ready for bivariate analysis.
+
+#### 5.2 Bivariate relationships
+
+```{r}
+#| label: bivariate-relationships
+#| echo: false
+
+hmda_clean <- hmda_clean %>%
+  mutate(income_quartile = ntile(income, 4))
+
+hmda_clean %>%
+  group_by(income_quartile) %>%
+  summarise(
+    n = n(),
+    approval_rate = mean(approved) * 100,
+    mean_income = mean(income)
+  ) %>%
+  kable(col.names = c("Income Quartile", "N", "Approval Rate (%)", "Mean Income ($k)"),
+        caption = "Approval Rates by Income Quartile",
+        digits = 1, format.args = list(big.mark = ",")) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+
+hmda_clean %>%
+  group_by(loan_type_clean) %>%
+  summarise(
+    n = n(),
+    approval_rate = mean(approved) * 100
+  ) %>%
+  arrange(desc(approval_rate)) %>%
+  kable(col.names = c("Loan Type", "N", "Approval Rate (%)"),
+        caption = "Approval Rates by Loan Type",
+        digits = 1, format.args = list(big.mark = ",")) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+
+hmda_clean %>%
+  group_by(tract_income_level) %>%
+  summarise(
+    n = n(),
+    approval_rate = mean(approved) * 100
+  ) %>%
+  arrange(desc(approval_rate)) %>%
+  kable(col.names = c("Tract Income Level", "N", "Approval Rate (%)"),
+        caption = "Approval Rates by Tract Income Level",
+        digits = 1, format.args = list(big.mark = ",")) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+
+hmda_clean %>%
+  filter(!is.na(ltv_numeric)) %>%
+  mutate(ltv_category = cut(ltv_numeric, 
+                             breaks = c(0, 60, 80, 95, 100),
+                             labels = c("<60%", "60-80%", "80-95%", "95-100%"))) %>%
+  group_by(ltv_category) %>%
+  summarise(
+    n = n(),
+    approval_rate = mean(approved) * 100
+  ) %>%
+  kable(col.names = c("LTV Category", "N", "Approval Rate (%)"),
+        caption = "Approval Rates by Loan-to-Value Ratio",
+        digits = 1, format.args = list(big.mark = ",")) %>%
+  kable_styling(bootstrap_options = c("striped", "hover"), full_width = FALSE)
+```
+
+**Income is highly predictive:** - Q1 (lowest income, \~\$44k): 51.1% approval - Q4 (highest income, \~\$387k): 70.7% approval - 19.6pp gradient across income quartiles
+
+**Loan type matters:**
+
+\- FSA/RHS (rural): 78.9% approval (small n=1,854)
+
+\- Conventional: 64.4% approval
+
+\- FHA: 57.8% approval ← government-backed but lower approval (higher-risk borrowers self-select)
+
+-   VA: 55.1% approval (surprisingly low for veterans)
+
+**Neighborhood income effects:**
+
+\- High income tracts: 66.4% approval
+
+\- Low income tracts: 56.7% approval - 9.7pp neighborhood penalty
+
+**LTV shows non-monotonic pattern:**
+
+\- Very low LTV (\<60%): 72.0% approval (large down payments signal creditworthiness)
+
+\- Medium/high LTV (60-100%): \~78-79% approval (counterintuitive - higher approval with less equity) - Likely reflects that approved high-LTV borrowers had strong other characteristics (income, credit)
+
+**Key insight:** Income and loan type are strong predictors. The LTV paradox (higher approval at higher leverage) suggests complex selection - lenders only approve high-LTV loans when other applicant factors are strong. This motivates multivariate regression to disentangle these effects.
+
+#### 5.3 Correlation matrix
+
+```{r}
+#| label: correlation-matrix
+#| echo: false
+
+# Correlation matrix for continuous predictors
+continuous_vars <- hmda_clean %>%
+  select(income_log, loan_amount_log, property_value_log, 
+         loan_to_income, dti_numeric, ltv_numeric) %>%
+  na.omit()
+
+cor_matrix <- cor(continuous_vars)
+
+corrplot::corrplot(cor_matrix, method = "color", type = "upper",
+                   addCoef.col = "black", number.cex = 0.7,
+                   tl.col = "black", tl.srt = 45,
+                   col = colorRampPalette(c("#92C5DE", "#F7F7F7", "#F4A582"))(200),
+                   title = "Correlation Matrix: Financial Variables",
+                   mar = c(0,0,2,0))
+```
+
+#### 5.4 Multicollinearity Check
+
+**Strongest correlations:**
+
+\- Income ↔ Property value: r = 0.59 (moderate - wealthier people buy pricier homes)
+
+\- Income ↔ DTI: r = -0.39 (negative - higher income → lower debt burden)
+
+\- Loan amount ↔ Property value: r = 0.47 (expected - bigger loans for bigger homes)
+
+\- Loan amount ↔ LTV: r = 0.38 (higher leverage on bigger loans)
+
+**No problematic multicollinearity:** All correlations \< 0.6, well below the r \> 0.8 threshold. These variables capture distinct dimensions of financial capacity and can safely be included together in regression models.
+
+**Note:** `loan_to_income` is constructed from income and loan amount but shows only modest correlation with its components (r = -0.18, 0.18), suggesting it captures additional leverage information beyond the individual terms.
+
+Ready to proceed with multivariate modeling; no variable exclusions needed.
+
+#### 5.4 EDA Plots
+
+We will now continue our EDA by plotting relationships between variables and their distribution.
+
+```{r}
+#| label: eda-setup
+
+# Add derived columns for EDA
+hmda_clean <- hmda_clean %>%
+  mutate(
+    # Recreate tract_minority_bin if it doesn't exist
+    tract_minority_bin = case_when(
+      tract_minority_population_percent >= 75 ~ 4,
+      tract_minority_population_percent >= 50 ~ 3,
+      tract_minority_population_percent >= 25 ~ 2,
+      tract_minority_population_percent >= 0 ~ 1,
+      TRUE ~ NA_real_
+    ),
+    race_label = case_when(
+      is_asian == 1 ~ "Asian",
+      is_black == 1 ~ "Black",
+      is_hispanic == 1 ~ "Hispanic",
+      is_white == 1 ~ "White",
+      TRUE ~ NA_character_
+    ),
+    income_actual = income * 1000,
+    income_bracket = factor(
+      case_when(
+        income_actual < 25000 ~ "Under $25k",
+        income_actual < 50000 ~ "$25k-$50k",
+        income_actual < 75000 ~ "$50k-$75k",
+        income_actual < 100000 ~ "$75k-$100k",
+        income_actual < 150000 ~ "$100k-$150k",
+        TRUE ~ "$150k+"
+      ),
+      levels = c("Under $25k", "$25k-$50k", "$50k-$75k", "$75k-$100k", "$100k-$150k", "$150k+")
+    ),
+    tract_minority_label = factor(
+      case_when(
+        tract_minority_bin == 1 ~ "Q1 (Lowest)",
+        tract_minority_bin == 2 ~ "Q2",
+        tract_minority_bin == 3 ~ "Q3",
+        tract_minority_bin == 4 ~ "Q4 (Highest)",
+        TRUE ~ NA_character_
+      ),
+      levels = c("Q1 (Lowest)", "Q2", "Q3", "Q4 (Highest)")
+    )
+  )
+
+# Define consistent styling
+race_colors <- c("Asian" = "#E69F00", "Black" = "#56B4E9", "Hispanic" = "#009E73", "White" = "#CC79A7")
+
+theme_eda <- function() {
+  theme_minimal() +
+    theme(
+      plot.title = element_text(face = "bold", size = 14),
+      plot.subtitle = element_text(face = "italic", size = 10, color = "grey40"),
+      axis.text.x = element_text(angle = 45, hjust = 1, size = 8),
+      legend.position = "bottom",
+      panel.grid.minor = element_blank()
+    )
+}
+
+# Loan amount bins
+loan_bins <- c(0, 50000, 100000, 150000, 200000, 300000, 400000, 500000, 750000, 1000000, Inf)
+loan_labels <- c("$0-$50k", "$50k-$100k", "$100k-$150k", "$150k-$200k", "$200k-$300k", 
+                 "$300k-$400k", "$400k-$500k", "$500k-$750k", "$750k-$1M", "$1M+")
+```
+
+#### 5.4.1. Applicant Demographics
+
+Given that we are exploring discrimination, we will first visually assess the distribution of race among applicants, as well as sex.
+
+```{r}
+#| label: demographics
+#| layout-ncol: 2
+
+# Applicant Race
+hmda_clean %>%
+  summarise(
+    White = sum(is_white == 1, na.rm = TRUE),
+    Black = sum(is_black == 1, na.rm = TRUE),
+    Hispanic = sum(is_hispanic == 1, na.rm = TRUE),
+    Asian = sum(is_asian == 1, na.rm = TRUE)
+  ) %>%
+  pivot_longer(everything(), names_to = "Race", values_to = "Count") %>%
+  ggplot(aes(x = reorder(Race, Count), y = Count, fill = Race)) +
+  geom_col() +
+  geom_text(aes(label = scales::comma(Count)), hjust = -0.1, size = 3) +
+  coord_flip() +
+  scale_fill_manual(values = race_colors, guide = "none") +
+  scale_y_continuous(labels = scales::comma, expand = expansion(mult = c(0, 0.15))) +
+  labs(title = "Applicants by Race", x = NULL, y = "Count") +
+  theme_eda() +
+  theme(axis.text.x = element_text(angle = 0, hjust = 0.5))
+
+# Applicant Sex
+hmda_clean %>%
+  filter(!is.na(derived_sex)) %>%
+  dplyr::count(derived_sex) %>%
+  ggplot(aes(x = reorder(derived_sex, n), y = n, fill = derived_sex)) +
+  geom_col() +
+  geom_text(aes(label = scales::comma(n)), hjust = -0.1, size = 3) +
+  coord_flip() +
+  scale_fill_brewer(palette = "Set2", guide = "none") +
+  scale_y_continuous(labels = scales::comma, expand = expansion(mult = c(0, 0.15))) +
+  labs(title = "Applicants by Sex", x = NULL, y = "Count") +
+  theme_eda() +
+  theme(axis.text.x = element_text(angle = 0, hjust = 0.5))
+```
+
+The first plot shows that the majority of applicants are white (270,252), with black, asian and Hispanic applicants accounting for just over a quarter of the applications (71,877). In terms of sex, the majority of applications are from males (132,063) or joint applicants (131,405) with significantly fewer applications from individual females (89,120).
+
+#### 5.4.2. Geographic Distribution: Tract Minority Population
+
+This distribution helps establish whether minority households are geographically concentrated which is central to understanding if there are location-based inequalities.
+
+```{r}
+#| label: tract-minority
+
+hmda_clean %>%
+  filter(!is.na(race_label), !is.na(tract_minority_population_percent)) %>%
+  ggplot(aes(x = tract_minority_population_percent, fill = race_label)) +
+  geom_histogram(alpha = 0.6, position = "identity", bins = 50) +
+  scale_fill_manual(values = race_colors) +
+  scale_x_continuous(labels = scales::percent_format(scale = 1)) +
+  scale_y_continuous(labels = scales::comma) +
+  labs(
+    title = "Tract Minority Population Distribution by Applicant Race",
+    subtitle = "Where do applicants of each race seek mortgages?",
+    x = "Tract Minority Population (%)", y = "Count", fill = "Race"
+  ) +
+  theme_eda()
+```
+
+This plot indicates that there is a concentration of black applicants in tracts with a larger percentage of minorities, suggesting most applications from black individuals correspond to areas consisting of mostly minority individuals.
+
+#### 5.4.3. Income and Loan Relationships
+
+This allows one to understand whether loan sizes increase with income and whether these are systematic differences that could influence approval outcomes.
+
+```{r}
+#| label: income-loan
+#| fig-height: 5
+
+# Loan Amount vs Income Scatterplot
+hmda_clean %>%
+  filter(!is.na(race_label), income > 0, loan_amount > 0) %>%
+  ggplot(aes(x = income_actual, y = loan_amount, color = race_label)) +
+  geom_point(size = 0.01, alpha = 0.2) +
+  geom_smooth(method = "lm", se = FALSE, linewidth = 1) +
+  scale_x_continuous(labels = scales::dollar, limits = c(0, 500000)) +
+  scale_y_continuous(labels = scales::dollar, limits = c(0, 1500000)) +
+  scale_color_manual(values = race_colors) +
+  labs(
+    title = "Loan Amount vs Income by Race",
+    subtitle = "With linear trendlines",
+    x = "Applicant Income", y = "Loan Amount", color = "Race"
+  ) +
+  theme_eda()
+```
+
+```{r}
+#| label: loan-income-heatmap
+
+# Total Loan Amount by Race and Income (Heatmap)
+hmda_clean %>%
+  filter(!is.na(race_label), !is.na(income_bracket), !is.na(loan_amount)) %>%
+  group_by(race_label, income_bracket) %>%
+  summarise(avg_loan = mean(loan_amount), .groups = "drop") %>%
+  ggplot(aes(x = income_bracket, y = race_label, fill = avg_loan)) +
+  geom_tile() +
+  geom_text(aes(label = scales::dollar(avg_loan, accuracy = 1000)), color = "white", size = 3) +
+  scale_fill_viridis_c(option = "plasma", labels = scales::dollar) +
+  labs(
+    title = "Average Loan Amount by Race and Income",
+    x = "Income Bracket", y = NULL, fill = "Avg Loan"
+  ) +
+  theme_eda() +
+  theme(legend.position = "right")
+```
+
+For all applicants, there is a positive linear relationship between loan amount and income, with loan amount increasing with applicant income. This also reveals that Asian applicants tend to have higher loan amounts than black, hispanic or white applicants applying with the same level of income.
+
+#### 5.4.4. Interest Rates by Tract Minority Composition
+
+The graph evaluates whether applicants in higher minority tracts face higher interest rates when borrowing money.
+
+::: panel-tabset
+```{r}
+#| label: interest-rate-tabset
+#| results: asis
+
+# Reusable function for interest rate plots
+plot_interest_rate <- function(data, title_suffix = "") {
+  data %>%
+    filter(
+      !is.na(race_label), !is.na(interest_rate), interest_rate != "Exempt",
+      !is.na(loan_amount), !is.na(loan_to_income), 
+      loan_to_income > 0, is.finite(loan_to_income)
+    ) %>%
+    mutate(
+      interest_rate_numeric = as.numeric(interest_rate),
+      lti_pct = percent_rank(loan_to_income),
+      alpha_val = 1 - lti_pct
+    ) %>%
+    filter(!is.na(interest_rate_numeric)) %>%
+    ggplot(aes(x = loan_amount, y = interest_rate_numeric, color = race_label, alpha = alpha_val)) +
+    geom_point(size = 0.01) +
+    geom_smooth(aes(group = race_label), method = "lm", se = FALSE, linewidth = 1, alpha = 1) +
+    scale_x_continuous(labels = scales::dollar, limits = c(0, 2000000)) +
+    scale_y_continuous(labels = scales::percent_format(scale = 1)) +
+    scale_color_manual(values = race_colors) +
+    scale_alpha(range = c(0.05, 0.8), guide = "none") +
+    labs(
+      title = paste("Interest Rate vs Loan Amount", title_suffix),
+      subtitle = "Lower opacity = higher loan-to-income ratio",
+      x = "Loan Amount", y = "Interest Rate", color = "Race"
+    ) +
+    theme_eda()
+}
+
+# Generate tabs
+cat("## All Tracts\n\n")
+print(plot_interest_rate(hmda_clean, "(All Tracts)"))
+cat("\n\n")
+
+cat("## Q1 (Lowest Minority)\n\n")
+print(plot_interest_rate(hmda_clean %>% filter(tract_minority_bin == 1), "(Q1 - Lowest Minority %)"))
+cat("\n\n")
+
+cat("## Q2\n\n")
+print(plot_interest_rate(hmda_clean %>% filter(tract_minority_bin == 2), "(Q2)"))
+cat("\n\n")
+
+cat("## Q3\n\n")
+print(plot_interest_rate(hmda_clean %>% filter(tract_minority_bin == 3), "(Q3)"))
+cat("\n\n")
+
+cat("## Q4 (Highest Minority)\n\n")
+print(plot_interest_rate(hmda_clean %>% filter(tract_minority_bin == 4), "(Q4 - Highest Minority %)"))
+cat("\n\n")
+```
+
+In all tracts interest rate decreases as the loan amount increases. Interestingly, for black applicants, as the loan amount increases interest rate decreases at a faster rate compared to other applicants. Looking at the plot for the highest minority (Q4), there are no applications for amounts above \~£1,000,000 and in Q3, the only applications that exceed this amount are from white individuals, indicating a degree of discrimination based on race.
+:::
+
+#### 5.4.5. Approval Rates by Tract Minority Composition
+
+This helps distinguish individual-level differences from location-based effects.
+
+::: panel-tabset
+```{r}
+#| label: approval-rate-tabset
+#| results: asis
+
+# Reusable function for approval rate plots
+plot_approval_rate <- function(data, title_suffix = "") {
+  data %>%
+    filter(!is.na(race_label)) %>%
+    mutate(loan_bin = cut(loan_amount, breaks = loan_bins, labels = loan_labels, include.lowest = TRUE)) %>%
+    filter(!is.na(loan_bin)) %>%
+    group_by(race_label, loan_bin) %>%
+    summarise(
+      n = n(),
+      approval_rate = mean(approved) * 100,
+      .groups = "drop"
+    ) %>%
+    ggplot(aes(x = loan_bin, y = approval_rate, color = race_label, group = race_label)) +
+    geom_line(linewidth = 1) +
+    geom_point(size = 2) +
+    scale_color_manual(values = race_colors) +
+    scale_y_continuous(labels = scales::percent_format(scale = 1), limits = c(0, 100)) +
+    labs(
+      title = paste("Approval Rate vs Loan Amount", title_suffix),
+      x = "Loan Amount", y = "Approval Rate", color = "Race"
+    ) +
+    theme_eda()
+}
+
+# Generate tabs
+cat("## Q1 (Lowest Minority)\n\n")
+print(plot_approval_rate(hmda_clean %>% filter(tract_minority_bin == 1), "(Q1 - Lowest Minority %)"))
+cat("\n\n")
+
+cat("## Q2\n\n")
+print(plot_approval_rate(hmda_clean %>% filter(tract_minority_bin == 2), "(Q2)"))
+cat("\n\n")
+
+cat("## Q3\n\n")
+print(plot_approval_rate(hmda_clean %>% filter(tract_minority_bin == 3), "(Q3)"))
+cat("\n\n")
+
+cat("## Q4 (Highest Minority)\n\n")
+print(plot_approval_rate(hmda_clean %>% filter(tract_minority_bin == 4), "(Q4 - Highest Minority %)"))
+cat("\n\n")
+```
+
+For all tracts, the trend between approval rate and loan amount appears to be curvilinear, with approval rate increasing with loan amount up to a point, approximately around \$750k, before decreasing. Additionally, in each tract, white applicants appear to have higher approval rates for each level of loan amount; however, this is least clear in the highest minority tracts.
+:::
+
+#### 5.4.6. Loan Type by Race and Income
+
+This graph reveals whether certain racial groups are directed towards specific loan types at comparable income levels.
+
+```{r}
+#| label: loan-type-heatmap
+
+hmda_clean %>%
+  filter(!is.na(race_label), !is.na(income_bracket), !is.na(loan_type)) %>%
+  mutate(
+    loan_type_label = case_when(
+      loan_type == 1 ~ "Conventional",
+      loan_type == 2 ~ "FHA",
+      loan_type == 3 ~ "VA",
+      loan_type == 4 ~ "USDA",
+      TRUE ~ as.character(loan_type)
+    )
+  ) %>%
+  dplyr::count(race_label, income_bracket, loan_type_label) %>%
+  group_by(race_label, income_bracket) %>%
+  mutate(pct = n / sum(n) * 100) %>%
+  ungroup() %>%
+  ggplot(aes(x = income_bracket, y = loan_type_label, fill = pct)) +
+  geom_tile() +
+  geom_text(aes(label = paste0(round(pct, 0), "%")), color = "white", size = 2.5) +
+  facet_wrap(~ race_label, ncol = 2) +
+  scale_fill_viridis_c(option = "plasma", labels = function(x) paste0(x, "%")) +
+  labs(
+    title = "Loan Type Distribution by Race and Income",
+    subtitle = "Percentage of applications within each race-income group",
+    x = "Income Bracket", y = "Loan Type", fill = "% of\nApplications"
+  ) +
+  theme_eda() +
+  theme(
+    legend.position = "right",
+    strip.text = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 7)
+  )
+```
+
+For each racial group, conventional loans are the most common, however, FHA loan applications appear to be higher among Black and Hispanic applicants.
+
+#### 5.4.7. Approval Rate by Income and Loan Amount (by Race)
+
+The graph assesses whether applicants with similar financial profiles experience different approval rates by race.
+
+```{r}
+#| label: approval-2d-heatmap
+
+approval_2d <- hmda_clean %>%
+  filter(!is.na(race_label), !is.na(income_bracket)) %>%
+  mutate(
+    loan_bin = factor(
+      case_when(
+        loan_amount < 100000 ~ "Under $100k",
+        loan_amount < 200000 ~ "$100k-$200k",
+        loan_amount < 300000 ~ "$200k-$300k",
+        loan_amount < 500000 ~ "$300k-$500k",
+        TRUE ~ "$500k+"
+      ),
+      levels = c("Under $100k", "$100k-$200k", "$200k-$300k", "$300k-$500k", "$500k+")
+    )
+  ) %>%
+  group_by(race_label, income_bracket, loan_bin) %>%
+  summarise(
+    n_applications = n(),
+    approval_rate = mean(approved) * 100,
+    .groups = "drop"
+  ) %>%
+  filter(n_applications >= 20)
+
+ggplot(approval_2d, aes(x = income_bracket, y = loan_bin, fill = approval_rate)) +
+  geom_tile() +
+  geom_text(aes(label = paste0(round(approval_rate, 0), "%")), color = "white", size = 2) +
+  facet_wrap(~ race_label, ncol = 2) +
+  scale_fill_viridis_c(option = "plasma", limits = c(0, 100), labels = function(x) paste0(x, "%")) +
+  labs(
+    title = "Mortgage Approval Rate by Race, Income, and Loan Amount",
+    subtitle = "Cells with fewer than 20 applications excluded for reliability",
+    x = "Household Income",
+    y = "Loan Amount",
+    fill = "Approval\nRate"
+  ) +
+  theme_eda() +
+  theme(
+    legend.position = "right",
+    strip.text = element_text(face = "bold"),
+    axis.text.x = element_text(angle = 45, hjust = 1, size = 7),
+    axis.text.y = element_text(size = 8)
+  )
+```
+
+As expected, approval rates are highest when income is above \$150k for each racial group. White applicants appear to have higher approval rates when comparing across each loan amount and income group, for example, with 76% approval rate for income above \$150k and loan amount above \$500k compared to 73%, 68% and 67%, for Hispanic, Asian and black applicants, respectively. This suggests there are gaps in approval rates between applicants of different racial groups despite having the same financial characteristics, suggesting discrimination in the approval process.
+
+The previous sections examined income and loan amount effects on approval separately. This heatmap reveals how the two interact *within* each racial group. For White and Asian applicants, approval rates climb steadily with income across most loan sizes. Black and Hispanic applicants show a distinctly flatter income gradient — higher income provides less consistent improvement in approval, particularly at larger loan amounts. Several income-loan cells for Black applicants are excluded entirely due to insufficient observations, reflecting both smaller sample sizes and narrower access to high-value lending. The pattern suggests that the raw approval gaps documented in section 3.3 are not simply explained by income or loan size differences; disparities persist *within* comparable financial profiles, motivating the multivariate regression analysis below.
+
+## 6. Baseline Regression Models
+
+**Why logistic regression?**
+
+We chose to run a series of logistic regression models to initially explore whether there are differences in mortgage approvals based on the applicants demographics, and subsequently whilst controlling for loan characteristics and most importantly for our research question neighbourhood contexts. Logistic regression models the log-odds of approval as a linear function of predictors, producing odds ratios that quantify how each factor multiplies the odds of approval.
+
+Our outcome variable is binary (approved vs. not approved), making logistic regression the appropriate choice. Research exploring racial disparities in mortgage outcomes with HMDA data have used similar logistic regression models, also creating a binary outcome variable for approval (Edwards et al., 2025; Cyree & Winters, 2023). In addition, as logistic regression allows for the addition of multiple independent variables, it means potential confounders can be accounted for (Pal, 2021). Furthermore, logistic regression is simple, can be used with large datasets that contain both categorical and continuous variables, such as the HMDA (Grace & Thenmozhi, 2023).
+
+**Modeling strategy:**
+
+We build models incrementally to understand where disparities come from:
+
+1.  **Model 1 (Demographics only):** Measures "raw" disparities before any controls - establishes the baseline gap
+2.  **Model 2 (+ Financial controls):** Tests whether disparities can be explained by income, debt, loan characteristics - if the race effect shrinks substantially, financial differences explain the gap
+3.  **Model 3 (+ Full context):** Adds loan type, geography, co-applicant status - saturated controls for best causal inference
+4.  **Model 4 (+ Interactions):** Tests whether approval criteria differ by race - evidence of disparate treatment (e.g., does income matter less for Black applicants?)
+
+**Interpreting odds ratios:** - OR = 1.00: No effect - OR \< 1.00: Reduces approval odds (e.g., OR = 0.70 = 30% lower odds) - OR \> 1.00: Increases approval odds (e.g., OR = 1.25 = 25% higher odds)
+
+A note is that we used Asian applicants as a baseline group to improve the interpretability of the model to allow racial groups to be clearly interpreted within a single framework.
+
+#### 6.1 Model 1: Demographics onlyinterpretability
+
+```{r}
+#| label: model1-demographics
+
+# Model 1 - Demographics only
+model1 <- glm(approved ~ race + ethnicity + sex + age_numeric,
+              data = hmda_clean,
+              family = binomial(link = "logit"))
+
+summary(model1)
+```
+
+Model 1 reveals large racial disparities in mortgage approval outcomes even before controlling for financial characteristics. Relative to Asian applicants, Black applicants have 30% lower odds of approval, while White applicants have 25% higher odds. At a baseline level, Black applicants have approximately 44% lower rates of approval than white applicants. Ethnicity is also important, with non-Hispanic applicants having 28% higher odds of approval than Hispanic applicants. Differences by sex are minimal; however, joint applicants pose an advantage, whilst age is correlated with a moderate decline in approval rates. In summary, Model 1 suggests a large Black-White applicants approval gap.
+
+#### 6.2 Model 2: Demographics with Financial controls
+
+Model 2 will test whether this gap persists after accounting for income, debt, and loan characteristics, if it does, it's evidence of discrimination beyond credit risk.
+
+```{r}
+#| label: model2-financial
+
+# Model 2 - Demographics + Financial Controls
+
+model2 <- glm(approved ~ race + ethnicity + sex + age_numeric +
+                income_log + loan_amount_log + loan_to_income + 
+                dti_numeric + ltv_numeric,
+              data = hmda_clean,
+              family = binomial(link = "logit"))
+
+summary(model2)
+
+cat("\n--- Comparison: Race coefficients Model 1 vs Model 2 ---\n")
+cat("Black (Model 1 OR):", exp(coef(model1)["raceBlack"]), "\n")
+cat("Black (Model 2 OR):", exp(coef(model2)["raceBlack"]), "\n")
+cat("White (Model 1 OR):", exp(coef(model1)["raceWhite"]), "\n")
+cat("White (Model 2 OR):", exp(coef(model2)["raceWhite"]), "\n")
+```
+
+Model 2 adds onto Model 1, but incorporates financial controls such as income, debt, and loans. These characteristics reduce the racial disparities very slightly. Black applicants approval rates increase slightly (from OR = 0.70 to 0.73), as well as the White applicants approval rates (from OR = 1.25 to 1.41). Black applicants continue to face 48% lower odds of approval than White applicants, even when we control for financial characteristics, suggesting this racial gap is explained only slightly by variables like income or debt, and cannot be used to explain the Black-White applicant approval gap independently, suggesting unjust treatment separate from financial risk difference.
+
+Note: 143,701 observations dropped due to missing DTI/LTV (38% of sample) - this is a limitation. Missingness analysis showed minorities have slightly higher missing rates, so our remaining sample may slightly understate disparities.
+
+#### 6.3 Model 3: All variables
+
+```{r}
+#| label: model3-full-context
+
+# Model 3 - Full model with context
+
+model3 <- glm(approved ~ race + ethnicity + sex + age_numeric +
+                income_log + loan_amount_log + loan_to_income + 
+                dti_numeric + ltv_numeric +
+                loan_type_clean + loan_purpose_clean + 
+                has_coapplicant + occupancy_primary +
+                tract_income_level + tract_high_minority,
+              data = hmda_clean,
+              family = binomial(link = "logit"))
+
+summary(model3)
+
+cat("\n--- Race coefficient comparison across models ---\n")
+cat("Black OR - Model 1:", exp(coef(model1)["raceBlack"]), "\n")
+cat("Black OR - Model 2:", exp(coef(model2)["raceBlack"]), "\n")
+cat("Black OR - Model 3:", exp(coef(model3)["raceBlack"]), "\n")
+cat("\nWhite OR - Model 1:", exp(coef(model1)["raceWhite"]), "\n")
+cat("White OR - Model 2:", exp(coef(model2)["raceWhite"]), "\n")
+cat("White OR - Model 3:", exp(coef(model3)["raceWhite"]), "\n")
+
+vif(model3)
+```
+
+Model 3 builds upon Model 2 and substantial racial disparities persist even after controlling for various financial (income, loan amounts), and additionally, loan (loan type, purpose, co-applicant status), and neighbourhood (minority concentration) characteristics. Black applicants have 12% lower odds of approval than Asian applicants and approximately 42% lower odds than White applicants with identical income, debt-to-income ratios, loan-to-value ratios, loan purposes, and neighbourhood characteristics. After controlling for an extensive set of controls, the gap of observed disparities still exists and therefore cannot be fully explained solely through credit risk or contextual differences.
+
+#### 6.4 Model 4: Interaction model
+
+```{r}
+#| label: model4-interaction
+
+# Model 4 - Interaction model (differential evaluation)
+
+model4 <- glm(approved ~ race + ethnicity + sex + age_numeric +
+                income_log + loan_amount_log + loan_to_income + 
+                dti_numeric + ltv_numeric +
+                loan_type_clean + loan_purpose_clean + 
+                has_coapplicant + occupancy_primary +
+                tract_income_level + tract_high_minority +
+                race:income_log + race:ltv_numeric,
+              data = hmda_clean,
+              family = binomial(link = "logit"))
+
+summary(model4)
+
+cat("\n--- Marginal effects of income by race ---\n")
+cat("Asian (baseline + income_log):", coef(model4)["income_log"], "\n")
+cat("Black (baseline + interaction):", coef(model4)["income_log"] + coef(model4)["raceBlack:income_log"], "\n")
+cat("White (baseline + interaction):", coef(model4)["income_log"] + coef(model4)["raceWhite:income_log"], "\n")
+
+cat("\n--- Marginal effects of LTV by race ---\n")
+cat("Asian (baseline + ltv_numeric):", coef(model4)["ltv_numeric"], "\n")
+cat("Black (baseline + interaction):", coef(model4)["ltv_numeric"] + coef(model4)["raceBlack:ltv_numeric"], "\n")
+cat("White (baseline + interaction):", coef(model4)["ltv_numeric"] + coef(model4)["raceWhite:ltv_numeric"], "\n")
+```
+
+Model 4 provides further evidence on how these differences emerge by portraying distinctive evaluations across racial groups. Key financial variables, specifically income, varies extensively by race, where higher income increases approval odds for White applicants but has little or even negative effects for Black or Asian applicants. This suggests that the same financial characteristic measurement is explained differently depending on the race of the applicants, in line with disparate treatment as opposed to disparate impact. In conjunction, these results imply that contemporary mortgage lending practices incorporate elements of discrimination through continuing direct racial penalties (lower approval odds for minorities) and differential standards (income/leverage criteria vary by race).
+
+The analysis is observational and cannot definitely establish causality; however, the persistent racial disparities raised after exhaustive controls and race-specific evaluation of financial elements provide strong evidence consistent with ongoing discriminatory literature within mortgage lending.
+
+**Note:** Throughout all models use observational HMDA data, which limits causality. While the results are consistent with race and the contexts of the neighbourhoods, factors that were not included in the dataset, e.g. credit score, employment stability, and savings differences, may still influence mortgage approval decisions. Therefore, this model should be understood as associations rather than solid evidence of deliberate racial discrimination
+
+The bottom line is that disparate treatment is present. The same financial characteristics (income, LTV) have DIFFERENT effects on approval depending on race. This is strong evidence that lenders apply different evaluation standards by race, even after controlling for objective risk factors, suggesting Black and White applicants with identical characteristics are evaluated using different criteria.
+
+We do acknowledge that there are limitations to our logistic regression models: Sample restrictions limit interpretations; approximately 38% of observations are excluded due to missing debt-to-income or loan-to-value informations and minority applicants also experience a slightly higher missingness rate, potentially understating these disparities. Further limitations may arise from the binary outcome classification, where withdrawn and incomplete applicants are viewed as unsuccessful and approved but not accepted loans are viewed as successful, which potentially introduces misclassification. Aggregating smaller racial groups into the ‘other’ category may mask specific discrimination against Native Americans and Pacific Islanders, and also converting age ranges to the midpoint, regardless of the distribution reduces depth in the dataset. Moreover, since we are focusing on a single state (Pennsylvania) and year (2024), this may reduce the external validity of results, limiting the generalisability to other states and time frames. Finally, logistic regression assumes a linear relationship on log-odds scale; however, this may miss non-linear effects of complex interactions that are not specified or represented in the dataset.
+
+## 7. ACS and Redlining Data
+
+In order to explore whether the historical HOLC maps still predict mortgage outcomes in 2024 we first need to match the areas that applicants are from with their previously assigned HOLC grades. The most specific location data in the HMDA dataset is the 11 digit census tract numbers. We first take demographic data from the 2024 American Community Survey to provide more detailed information for example, on race and income for each census tract in Pennsylvania. We then take the HOLC data and calculate the percentage of each census tract in the HMDA data that is not mapped in the HOLC data and the percentage of each tract that corresponds to each HOLC residential grade - A,B,C,D, not taking into account the industrial or commercial areas given that our focus is on individual rather than business applications.
+
+Next, we assign each tract to the HOLC grade for which that it has the highest percentage for and filter the dataset to remove the tracts that do not align with the HOLC maps. It is important to note that as the HOLC maps do not cover the whole of Pennsylvania there are a number of census tracts that were not historically graded and so removed from our analysis, the implications for which, in terms of generalisability are discussed in the limitations section.
+
+```{r}
+#| label: acs-holc-data
+
+# ============================================
+# PART 1: Get American Community Survey (ACS) demographic data
+# ============================================
+
+my_variables <- c(
+  # Total population
+  total_pop = "B01001_001",
+  
+  # Race/Ethnicity
+  white_alone = "B03002_003",
+  black_alone = "B03002_004",
+  aian_alone = "B03002_005", # aian = "American Indian and Alaska Native" (ACS category)
+  asian_alone = "B03002_006",
+  nhpi_alone = "B03002_007", # nhpi = "Native Hawaiian and Pacific Islander" (ACS category)
+  other_alone = "B03002_008",
+  two_or_more = "B03002_009",
+  hispanic_latino = "B03002_012",
+  
+  # Income summary
+  median_household_income = "B19013_001",
+  mean_household_income = "B19025_001",
+  per_capita_income = "B19301_001",
+  
+  # Income brackets
+  income_total = "B19001_001",
+  income_under_10k = "B19001_002",
+  income_10k_15k = "B19001_003",
+  income_15k_20k = "B19001_004",
+  income_20k_25k = "B19001_005",
+  income_25k_30k = "B19001_006",
+  income_30k_35k = "B19001_007",
+  income_35k_40k = "B19001_008",
+  income_40k_45k = "B19001_009",
+  income_45k_50k = "B19001_010",
+  income_50k_60k = "B19001_011",
+  income_60k_75k = "B19001_012",
+  income_75k_100k = "B19001_013",
+  income_100k_125k = "B19001_014",
+  income_125k_150k = "B19001_015",
+  income_150k_200k = "B19001_016",
+  income_200k_plus = "B19001_017",
+  
+  # Median Age
+  median_age = "B01002_001",
+  
+  # Poverty Status
+  poverty_total = "B17001_001",
+  poverty_below = "B17001_002"
+)
+
+pa_tracts <- get_acs(
+  geography = "tract",
+  variables = my_variables,
+  state = "PA",
+  geometry = TRUE,
+  year = 2024,
+  output = "wide"
+)
+
+# Removing margin of error for the sake of simplicity
+pa_tracts <- pa_tracts %>%
+  select(-ends_with("M")) %>%
+  rename(tract = GEOID) %>%
+  select(-any_of("NAME")) %>%
+  rename_with(~ gsub("E$", "", .), ends_with("E"))
+
+# ============================================
+# PART 2: Calculate HOLC redlining percentages
+# ============================================
+
+# Load the HOLC redlining data
+# Download the GeoJSON from https://dsl.richmond.edu/panorama/redlining/data
+holc <- st_read("data/mappinginequality.json")
+
+# Filter to Pennsylvania and fix invalid geometries
+pa_holc <- holc %>% 
+  filter(state == "PA") %>%
+  st_make_valid()
+
+# Make sure both use the same CRS
+pa_holc <- st_transform(pa_holc, st_crs(pa_tracts))
+
+# Classify HOLC zones into categories
+pa_holc <- pa_holc %>%
+  mutate(zone_type = case_when(
+    industrial == TRUE ~ "industrial",
+    commercial == TRUE ~ "commercial",
+    grade == "A" | grade == "A " ~ "grade_A",
+    grade == "B" ~ "grade_B",
+    grade == "C" | grade == "C " ~ "grade_C",
+    grade == "D" ~ "grade_D",
+    TRUE ~ "other"
+  ))
+
+# Calculate tract areas
+pa_tracts <- pa_tracts %>%
+  mutate(tract_area = st_area(geometry))
+
+# Function to calculate overlap percentages for each tract
+calculate_holc_percentages <- function(tracts, holc_zones) {
+  
+  zone_types <- c("industrial", "commercial", "grade_A", "grade_B", "grade_C", "grade_D", "other")
+  
+  results <- tracts %>%
+    st_drop_geometry() %>%
+    select(tract)
+  
+  for (zone in zone_types) {
+    zone_polys <- holc_zones %>% filter(zone_type == zone)
+    
+    if (nrow(zone_polys) > 0) {
+      zone_union <- st_union(zone_polys)
+      intersections <- st_intersection(tracts, zone_union)
+      
+      intersections <- intersections %>%
+        mutate(intersect_area = st_area(geometry)) %>%
+        st_drop_geometry() %>%
+        select(tract, intersect_area)
+      
+      results <- results %>%
+        left_join(intersections, by = "tract") %>%
+        rename(!!paste0("pct_", zone) := intersect_area)
+    } else {
+      results[[paste0("pct_", zone)]] <- 0
+    }
+  }
+  
+  return(results)
+}
+
+# Run the calculation
+holc_percentages <- calculate_holc_percentages(pa_tracts, pa_holc)
+
+# Convert areas to percentages and join with pa_tracts
+pa_tracts <- pa_tracts %>%
+  left_join(holc_percentages, by = "tract") %>%
+  mutate(across(starts_with("pct_"), ~ as.numeric(. / tract_area) * 100)) %>%
+  mutate(across(starts_with("pct_"), ~ replace_na(., 0)))
+
+# Calculate pct_nothing (percentage not covered by any HOLC zone)
+pa_tracts <- pa_tracts %>%
+  mutate(pct_nothing = 100 - pct_industrial - pct_commercial - pct_grade_A - 
+           pct_grade_B - pct_grade_C - pct_grade_D - pct_other) %>%
+  mutate(pct_nothing = pmax(pct_nothing, 0))
+
+# Recalculate ABCD percentages relative to each other (sum to 100)
+pa_tracts <- pa_tracts %>%
+  mutate(
+    total_abcd = pct_grade_A + pct_grade_B + pct_grade_C + pct_grade_D,
+    pct_grade_A = ifelse(total_abcd > 0, (pct_grade_A / total_abcd) * 100, NA),
+    pct_grade_B = ifelse(total_abcd > 0, (pct_grade_B / total_abcd) * 100, NA),
+    pct_grade_C = ifelse(total_abcd > 0, (pct_grade_C / total_abcd) * 100, NA),
+    pct_grade_D = ifelse(total_abcd > 0, (pct_grade_D / total_abcd) * 100, NA)
+  ) %>%
+  select(-total_abcd, -pct_industrial, -pct_commercial, -pct_other)
+
+# Calculate tract density (population per square km)
+pa_tracts <- pa_tracts %>%
+  mutate(
+    tract_area_km2 = as.numeric(tract_area) / 1000000,
+    density_km2 = total_pop / tract_area_km2
+  ) %>%
+  select(-tract_area, -tract_area_km2)
+
+# Drop geometry
+pa_tracts <- st_drop_geometry(pa_tracts)
+```
+
+```{r}
+#| label: join-hmda-tracts
+
+# Combining hmda data with tract data
+hmda_tract <- hmda_clean %>%
+  mutate(census_tract = as.character(census_tract)) %>%
+  left_join(
+    pa_tracts %>% rename_with(~ paste0("tract_", .), -tract),
+    by = c("census_tract" = "tract")
+  )
+```
+
+```{r}
+#| label: assign-holc-grades
+
+hmda_tract <- hmda_tract %>%
+  mutate(
+    # Find the highest percentage across the 4 columns for each row
+    max_pct = pmax(tract_pct_grade_A, tract_pct_grade_B, 
+                   tract_pct_grade_C, tract_pct_grade_D, na.rm = TRUE),
+    
+    # Assign the grade based on which column matches that maximum
+    HOLC_grade = case_when(
+      # Handle unmapped areas
+      max_pct < 1 ~ "Unmapped", 
+      tract_pct_grade_A == max_pct ~ "Grade A",
+      tract_pct_grade_B == max_pct ~ "Grade B",
+      tract_pct_grade_C == max_pct ~ "Grade C",
+      tract_pct_grade_D == max_pct ~ "Grade D",
+      
+      TRUE ~ "Unmapped"
+    ),
+    
+    # Convert to a factor and set "Grade A" as reference
+    HOLC_grade = factor(HOLC_grade, levels = c("Grade A", "Grade B", "Grade C", "Grade D", "Unmapped"))
+  )
+
+# Check the distribution
+table(hmda_tract$HOLC_grade)
+
+```
+
+```{r}
+#| label: filter-mapped-areas
+
+# Filter to keep only mapped areas
+hmda_mapped <- hmda_tract %>%
+  filter(HOLC_grade != "Unmapped") %>%
+  filter(!is.na(HOLC_grade)) %>%
+  droplevels()
+
+table(hmda_mapped$HOLC_grade)
+
+dim(hmda_tract)
+dim(hmda_mapped)
+```
+
+To ensure authenticity of the redlining analysis, we restricted the sample to census tracts that were unambiguously graded by the HOLC in the 1930s. This filtering removes rural areas from the dataset since HOLC maps focused exclusively on major metropolitan areas. While this filtering reduces the sample size by approximately 76%, it creates a consistent 'urban-only' sample, ensuring that our groups of interest represent strictly comparable housing markets.
+
+## 8. Logistic Regressions with HOLC Areas
+
+#### 8.1 Analysis of Historical Redlining Grades on Contemporary Approval Odds
+
+To explore our research question, we will now run another logistic regression using the same variables as before but with the addition of HOLC grades, using only the HOLC mapped residential areas, to see whether the racial disparities in mortgage approvals found earlier still persist when historically redlined areas are accounted for.
+
+As there are limitations to logistic regressions, as explained earlier, we did try to conduct an alternative model, elastic net regression using cross-validation, to test whether our finding that living in historically redlined areas decreases mortgage approval rates holds. Given the size of the dataset and computation required to run elastic net with cross validation we chose to focus on our initial logistic regrssion results. Moreover, R sorts factors alphabetically by default, and this code would have taken Asian as the baseline. Therefore, we use the function relevel() to force White as the baseline.
+
+```{r}
+#| label: model-holc-legacy
+
+# Set White as the baseline reference group
+hmda_mapped$race <- relevel(as.factor(hmda_mapped$race), ref = "White")
+
+# We use the 'hmda_mapped' dataset to exclude unmapped rural areas
+model_legacy <- glm(
+  approved ~ race + ethnicity + sex + age_numeric + 
+    income_log + loan_amount_log + loan_to_income + 
+    dti_numeric + ltv_numeric + 
+    loan_type_clean + loan_purpose_clean + 
+    has_coapplicant + occupancy_primary + 
+    tract_income_level + tract_high_minority + 
+    HOLC_grade,
+  data = hmda_mapped,
+  family = binomial(link = "logit")
+)
+
+# View the standard summary
+summary(model_legacy)
+
+# View just the Odds Ratios for Redlining
+tidy(model_legacy, exponentiate = TRUE) %>%
+  filter(grepl("HOLC", term)) %>%
+  select(term, estimate, std.error, statistic, p.value)
+```
+
+The odd ratios indicate that in comparison to grade A, living in grade B-D areas decreases the odds of being approved for a mortgage, holding the other included variables constant. However, whilst this is significant for grades C and D with p values less than .05, this is not the case for grade B. This suggests that historical mortgage discrimination, in terms of the HOLC maps, is still a significant predictor of mortgage outcomes over 50 years after their use was stopped.
+
+Grade D has the lowest odds ratio of 0.838, indicating that applicants from historically redlined neighbourhoods are the most unlikely to be approved for a mortgage, being 16.2% less likely to be approved than applicants from grade A areas, with applicants from grade C and grade B areas being 11.3% and 1.6% less likely to be approved respectively.
+
+In addition, the tract level variables that refer to neighbourhood context as well as the race variables remain significant predictors of mortgage approval when the HOLC grades were added, with applicants from low income and minority areas being less likely to have a mortgage application approved as well as those who are black and Asian.
+
+#### 8.2 Intersection Analysis: Interactions Between Race and HOLC Designations
+
+As the HOLC grades predict mortgage outcomes we will now run a logistic regression model as before but including the interaction between race and HOLC grade to explore whether the racial disparities in mortgage outcomes we found earlier are amplified by being from historically redlined areas.
+
+```{r}
+#| label: model-holc-interaction
+
+model_interaction <- glm(
+  approved ~ race + ethnicity + sex + age_numeric + 
+    income_log + loan_amount_log + loan_to_income + 
+    dti_numeric + ltv_numeric + 
+    loan_type_clean + loan_purpose_clean + 
+    has_coapplicant + occupancy_primary + 
+    tract_income_level + tract_high_minority + 
+    race * HOLC_grade,  
+  data = hmda_mapped,
+  family = binomial(link = "logit")
+)
+
+tidy(model_interaction, exponentiate = TRUE) %>%
+  filter(grepl("race.*:HOLC", term)) %>% 
+  select(term, estimate, p.value)
+```
+
+Interestingly, the only significant interaction is for Asian applicants from grade D neighborhoods, indicating that in comparison to white applicants in grade A areas, living in a historically redlined area increases the chances of mortgage approval for Asian applicants.
+
+These results also show that approval rates for Black applicants living in grade D areas are not significantly different to white applicants living in grade A areas, suggesting that racial disparities in mortgage outcomes do exist but are not heightened in redlined neighborhoods.
+
+Together these models reveal that separately race and HOLC grades predict mortgage approval but when taken together do not interact to create a compounding discriminatory effect.
+
+#### 8.3 Counterfactual Modeling: Predicted Probabilities for Identical Financial Profiles
+
+To further explore the difference between applicants in terms of race and neighborhood, we will run the same interaction model as above, but using a hypothetical data frame containing each combination of these variables. To implement this, we generated a hypothetical data set including all combinations of applicant race (Black, White, Asian) and the two HOLC grades (Grade A and D), where 6 synthetic groups were created (for example, White in Grade A, Black in Grade A, White in Grade D, etc.). All other financial and loan-related characteristics were controlled for, essentially allowing only race and the redlining grade of their neighbourhood to differ. Given that we want this model to represent an average applicant, we set the continuous control variables to their median and the categorical control variables to their most common outcome, eliminating any alternative explanations like income differences.
+
+The interaction model is then used to predict approval probabilities for hypothetical applicants, isolating the effects of race and HOLC grade whilst holding financial characteristics constant. This approach allows us to test whether disparities persist among borrowers with identical financial profiles, effectively isolating racial and geographical bias from objective risk.
+
+```{r}
+#| label: counterfactual-predictions
+
+hypothetical_data <- expand.grid(
+  race = c("White", "Black", "Asian"), 
+  HOLC_grade = c("Grade A", "Grade D"), 
+  
+  # Set strict control variables to their Median
+  ethnicity = "Not Hispanic",
+  sex = "Male",
+  age_numeric = median(hmda_mapped$age_numeric, na.rm=TRUE),
+  income_log = median(hmda_mapped$income_log, na.rm=TRUE),
+  loan_amount_log = median(hmda_mapped$loan_amount_log, na.rm=TRUE),
+  loan_to_income = median(hmda_mapped$loan_to_income, na.rm=TRUE),
+  dti_numeric = median(hmda_mapped$dti_numeric, na.rm=TRUE),
+  ltv_numeric = median(hmda_mapped$ltv_numeric, na.rm=TRUE),
+  
+  # Categorical controls
+  loan_type_clean = "Conventional",
+  loan_purpose_clean = "Purchase",
+  has_coapplicant = 0,
+  occupancy_primary = 1,
+  tract_income_level = "Moderate income", 
+  tract_high_minority = 0
+)
+
+# Use Interaction Model to predict probabilities
+hypothetical_data$predicted_prob <- predict(model_interaction, 
+                                            newdata = hypothetical_data, 
+                                            type = "response")
+
+# Plot the result
+ggplot(hypothetical_data, aes(x = HOLC_grade, y = predicted_prob, fill = race)) +
+  geom_bar(stat = "identity", position = "dodge") +
+  geom_text(aes(label = sprintf("%.1f%%", predicted_prob * 100)), 
+            position = position_dodge(width = 0.9), vjust = -0.5) +
+  scale_fill_manual(values = c("White" = "steelblue", "Black" = "coral", "Asian" = "mediumseagreen")) +
+  labs(
+    title = "Double Discrimination: Approval Probabilities",
+    subtitle = "Predicted approval for an applicant with identical financials",
+    y = "Probability of Approval",
+    x = "Historical Redlining Zone",
+    fill = "Applicant Race"
+  ) +
+  theme_minimal()
+```
+
+```{r}
+#| label: vif-check
+
+vif_values <- car::vif(model_interaction)
+
+print(vif_values)
+
+cat("\n--- Evaluation of Multicollinearity ---\n")
+#cat("Guideline: For variables NOT involved in the interaction (Income, DTI, etc.),\n")
+#cat("look at 'GVIF^(1/(2*Df))'. If this value is < 2, multicollinearity is not a problem.\n\n")
+
+vif_df <- as.data.frame(vif_values)
+vif_df$variable <- rownames(vif_df)
+
+vif_df %>%
+  filter(!grepl("race|HOLC", variable)) %>%
+  select(variable, `GVIF^(1/(2*Df))`) %>%
+  arrange(desc(`GVIF^(1/(2*Df))`))
+```
+
+```{r}
+#| label: counterfactual-gap-analysis
+
+# Define the scenarios we want to compare
+# We use expand.grid to create every combination of Race and Grade
+hypothetical_data <- expand.grid(
+  race = c("White", "Black", "Asian"),
+  HOLC_grade = c("Grade A", "Grade D") 
+)
+
+# Add the Control Variables
+hypothetical_data <- hypothetical_data %>%
+  mutate(
+    # Continuous Variables (Financials) -> Set to Median
+    income_log = median(hmda_mapped$income_log, na.rm=TRUE),
+    loan_amount_log = median(hmda_mapped$loan_amount_log, na.rm=TRUE),
+    loan_to_income = median(hmda_mapped$loan_to_income, na.rm=TRUE),
+    dti_numeric = median(hmda_mapped$dti_numeric, na.rm=TRUE),
+    ltv_numeric = median(hmda_mapped$ltv_numeric, na.rm=TRUE),
+    age_numeric = median(hmda_mapped$age_numeric, na.rm=TRUE),
+    tract_minority_population_percent = median(hmda_mapped$tract_minority_population_percent, na.rm=TRUE),
+    
+    # Categorical Variables -> Set to "Typical" values
+    ethnicity = "Not Hispanic",
+    sex = "Male",             # or "Joint" if that is more common
+    loan_type_clean = "Conventional",
+    loan_purpose_clean = "Purchase",
+    has_coapplicant = 0,      # Single applicant is the base case usually
+    occupancy_primary = 1,    # Owner-occupied
+    tract_income_level = "Moderate income", 
+    tract_high_minority = 0
+  )
+
+# Calculate the Probabilities using the Interaction Model
+hypothetical_data$probability <- predict(model_interaction, 
+                                       newdata = hypothetical_data, 
+                                       type = "response") # "response" gives 0-1 probability
+
+# View the Result Table
+hypothetical_data %>%
+  select(race, HOLC_grade, probability) %>%
+  pivot_wider(names_from = race, values_from = probability) %>%
+  mutate(
+    # Existing Black Gap
+    Gap_Black = White - Black,
+    
+    # NEW: Asian Gap
+    Gap_Asian = White - Asian,
+    
+    # Percentages
+    Gap_Pct_Black = (White - Black) / White * 100,
+    Gap_Pct_Asian = (White - Asian) / White * 100
+  )
+```
+
+The findings suggest that for Black applicants, approval penalties persist across all neighbourhoods but heighten in historically redlined (Grade D) areas, where the Black-White approval gap widens in parallel to the Grade A tracts. This portrays the presence of the “Race Penalty” for Black applicants across all neighbourhoods and suggests it intensifies by approximately 36% in historically redlined areas. Compared to Asian applicants faces a significant penalty in Grade A areas, but this gap narrows and almost disappears in Grade D areas. Thus, in historically redlined neighbourhoods, Asian applicants are treated similarly to White applicants (90.6% vs 94.4% respectively), but penalties become more substantial in “elite” (Grade A) neighbourhoods for these applicants.  
+
+A limitation of the hypothesised dataset created for this model assumes identical financial characteristics across the different applicants, which in real-world conditions does not occur. Applicants in historically redlined neighbourhoods are more likely to experience disinvestment and have worse economic opportunities ​​(Egede et al., 2023). Since we are also control variables such as income, loan-to-value ratios, these themselves may be a result of historical discrimination, therefore blocking potential pathways and understating the full impact for understanding the way redlining can affect mortgage outcomes for different races. Though this model can be useful for isolating different variables, it does move away from understanding the full structure in which historical redlining practices work.
+
+## 9. Machine Learning Insights into Lending Patterns
+
+#### 9.1 Spatial Analysis: Clustering Census Tracts by Modern Lending Outcomes
+
+Given that our third model indicated that the approval gap between black and white applicants does increase in grade D neighborhoods, we decided to use clustering to see whether the historical redlining maps do predict mortgage outcomes patterns in 2024, by exploring whether HOLC grades match HMDA census tracts grouped together based on having similar approval rates, applicant income and gaps in approval rates between black and white applicants.
+
+We used three different clustering algorithms: k-means, k-means ++, and k-mediods. Whilst k-means is one of the most popular clustering techniques, being efficient and simple, it is largely impacted by the selection of the initial centroids, which is done using random values and is affected by outliers (Chavolla et al., 2018; Chong, 2021). We therefore chose to supplement our analysis by using the additional clustering techniques. K-means ++ offers the advantage over k-means of setting the initial centroids using an algorithm and unlike k-means, k-mediods is not affected by outliers (Arora et al., 2016) and is a more reliable algorithm (Lund & Ma, 2021). Given that, each technique produced similar results, we include the code and output for the initial k-means algorithm.
+
+```{r}
+#| label: kmeans-clustering
+
+library(mclust)
+# ============================================
+# K-MEANS CLUSTERING + ARI EVALUATION
+# Goal: Test if modern lending patterns recreate 1930s redlining
+# ============================================
+
+
+# Step 1: Create tract-level profiles for clustering
+clust_tract_profiles <- hmda_tract %>%
+  group_by(census_tract) %>%
+  summarise(
+    clust_approval_rate = mean(approved),
+    clust_denial_rate = mean(approved == 0),
+    clust_black_approval = mean(approved[race == "Black"], na.rm = TRUE),
+    clust_white_approval = mean(approved[race == "White"], na.rm = TRUE),
+    clust_racial_gap = clust_white_approval - clust_black_approval,
+    clust_median_income = median(income, na.rm = TRUE),
+    
+    clust_pct_A = first(tract_pct_grade_A),
+    clust_pct_B = first(tract_pct_grade_B),
+    clust_pct_C = first(tract_pct_grade_C),
+    clust_pct_D = first(tract_pct_grade_D),
+    
+    clust_n_apps = n()
+  ) %>%
+  filter(clust_n_apps >= 30)
+
+# Step 2: Filter to tracts with HOLC data
+clust_holc_tracts <- clust_tract_profiles %>%
+  filter(!is.na(clust_pct_A))
+
+cat("Tracts with HOLC data:", nrow(clust_holc_tracts), "\n")
+
+# Step 3: Create dominant HOLC grade for comparison
+clust_holc_tracts <- clust_holc_tracts %>%
+  mutate(
+    clust_dominant_holc = case_when(
+      clust_pct_D >= clust_pct_C & clust_pct_D >= clust_pct_B & clust_pct_D >= clust_pct_A ~ "D",
+      clust_pct_C >= clust_pct_B & clust_pct_C >= clust_pct_A ~ "C",
+      clust_pct_B >= clust_pct_A ~ "B",
+      TRUE ~ "A"
+    )
+  )
+
+cat("HOLC grade distribution:\n")
+print(table(clust_holc_tracts$clust_dominant_holc))
+
+# Step 4: Filter to complete cases FIRST, then scale
+clust_for_km <- clust_holc_tracts %>%
+  select(census_tract, clust_approval_rate, clust_racial_gap, clust_denial_rate, clust_median_income, clust_dominant_holc) %>%
+  na.omit()
+
+cat("Tracts with complete data for clustering:", nrow(clust_for_km), "\n")
+
+clust_features <- clust_for_km %>%
+  select(clust_approval_rate, clust_racial_gap, clust_denial_rate, clust_median_income) %>%
+  scale()
+
+# Step 5: K-means clustering
+set.seed(123)
+clust_km_result <- kmeans(clust_features, centers = 4, nstart = 25)
+clust_for_km$clust_cluster <- clust_km_result$cluster
+
+# Step 6: Compare clusters to HOLC grades
+cat("\nContingency table (Cluster vs HOLC grade):\n")
+print(table(Cluster = clust_for_km$clust_cluster, HOLC = clust_for_km$clust_dominant_holc))
+
+clust_ari <- adjustedRandIndex(clust_for_km$clust_cluster, clust_for_km$clust_dominant_holc)
+cat("\nAdjusted Rand Index:", round(clust_ari, 3), "\n")
+
+# Step 7: Robustness check (race-neutral features)
+clust_for_km_neutral <- clust_holc_tracts %>%
+  select(census_tract, clust_approval_rate, clust_denial_rate, clust_median_income, clust_dominant_holc) %>%
+  na.omit()
+
+clust_features_neutral <- clust_for_km_neutral %>%
+  select(clust_approval_rate, clust_denial_rate, clust_median_income) %>%
+  scale()
+
+set.seed(123)
+clust_km_neutral <- kmeans(clust_features_neutral, centers = 4, nstart = 25)
+clust_ari_neutral <- adjustedRandIndex(clust_km_neutral$cluster, clust_for_km_neutral$clust_dominant_holc)
+
+cat("ARI (race-neutral features):", round(clust_ari_neutral, 3), "\n")
+
+# Step 8: Summary 
+cat("\n============================================\n")
+cat("SUMMARY")
+cat("============================================\n")
+cat("Tracts analysed:", nrow(clust_for_km), "\n")
+cat("ARI (full model):", round(clust_ari, 3), "\n")
+cat("ARI (race-neutral):", round(clust_ari_neutral, 3), "\n")
+cat("============================================\n")
+```
+
+Whilst 870 census tracts from the HMDA data had been assigned HOLC grades, only 803 of these had complete data (HOLC grade distribution: A=102, B=321, C=224, D=223). Each clustering technique produced near-zero Adjusted Rand Index scores (0.005-0.023), indicating no meaningful alignment between the created mortgage clusters for 2024 and historical HOLC grades. Therefore, contemporary lending patterns do not spatially reproduce 1930s HOLC redlining boundaries. The created clusters also contain a range of HOLC grades with the clusters being distributed across all HOLC grades rather than concentrating within specific historical boundaries. For example, HOLC grade A is split between the 4 clusters, with 25 tracts in Cluster 1, 24 in Cluster 2, 22 in Cluster 3 and 14 in Cluster 4 and for example, Cluster 2 contains tracts from all HOLC grades (24 A-grade, 92 B-grade, 40 C-grade, 34 D-grade). This suggests that while redlining does still impact mortgage outcomes through its effects on current neighborhood demographics and economics, application outcomes in 2024 do not directly replicate the spatial structure of 1930s boundaries. Ninety years of urban change appears to have diffused the original geographic patterns even as disparities persist.
+
+The null finding of the k-means clustering analysis, may reflect methodological constraints rather than the absence of redlining-related patterns. Census tracts don’t align with the 1930s HOLC boundaries perfectly, introducing measurement errors when grading the areas, which can mask historical spatial structure. Moreover, the clustering features which we base contemporary lending outcomes and income on may not align with the historical variables (housing stock, perceived desirability) originally used to define the historical HOLC grades, hence clustering on the wrong features cannot truly recover historical patterns. Temporal mismatch of 90 years between HOLC maps and the dataset used, further confuses the interpretation, suggesting the null finding may reflect genuine spatial diffusion of inequality and not methodological failure. Finally, K-means assumptions rely heavily on assuming spherical clusters of similar size and choosing 4 clusters to match HOLC grades, but this may not be the natural structure in lending data. The near-zero ARI means a lack of alignment, but does not suggest whether this is because patterns are genuinely diffused or feature misalignment or measurement error.
+
+#### 9.2 Decision Tree Analysis: Visualising Non-Linear Lender Logic and Bias
+
+Given that throughout our analysis we have found support for mortgage discrimination in terms of race and neighbourhood we want to explore further the process by which financial institutions approve loans and where this discrimination is introduced.
+
+To trace this process we will use a decision tree, applicable to our research question and dataset given that they are widely used for classification problems such as ours and can be used with large datasets such as the HMDA. Decision trees also offer the advantage of being explainable and easily understood in that they can be visualised and can be used with data containing a mix of categorical and continuous variables (Gupta et al., 2017). Furthermore, decision trees have been found to be more accurate than alternative classification algorithms (Sharma & Kumar, 2013).
+
+```{r}
+#| label: decision-tree
+
+# We use the 'hmda_mapped' dataset to exclude unmapped rural areas
+tree_formula <- approved ~ race + income_log + ltv_numeric + dti_numeric + 
+                           loan_purpose_clean + tract_income_level + 
+                           HOLC_grade
+
+# Train the tree
+tree_overall <- rpart(
+  formula = tree_formula,
+  data = hmda_mapped,
+  method = "class",
+  control = rpart.control(
+    cp = 0.0005,     # We chose a small cp factor to visualise the minor biases 
+    minsplit = 20,     
+    maxdepth = 30      
+  )
+)
+
+# Plotting the Tree
+# Create a PDF in order to be able to read the captions
+pdf("tree_detailed.pdf", width = 25, height = 15)
+
+rpart.plot(tree_overall, 
+           type = 4, 
+           extra = 104, 
+           box.palette = "BuGn", 
+           shadow.col = "gray",
+           under = TRUE,     
+           tweak = 1.0,      
+           main = "Tree 1: Detailed Lender Logic (Low CP)"
+)
+
+# Stop recording plots and save the file
+dev.off() 
+```
+
+The tree reveals discrimination in the approval process with there being an explicit split very early on between race = Asian, Black, Not provided, Other and race = White. After this split, initially, white and non-white applicants are treated similarly, for example both being rejected based on having debt to income ratio greater than 49, with 2% of each group being rejected on this basis. However, beyond this the decision tree becomes much more complex for non-white applicants, with there being more splits and therefore more chances to have their application denied. Whereas for white applicants the approval process is much simpler, with less criteria for these individuals to meet. Interestingly, the tree only splits based on HOLC grade for non-white applicants suggesting that white applicants are approved regardless of neighborhood whereas this is an important determinant of approval for non-white applicants.
+
+## Limitations
+
+Whilst we used the latest HMDA data, from 2024, there may be limited generalisability for our findings to the present day as well as to other areas and countries.
+
+In November 2025, Pennsylvania passed the Creating a Respectful and Open World for Natural Hair (CROWN) Act, meaning the Pennsylvania Human Relations Act now extends to preventing discrimination based on hair (Commonwealth of Pennsylvania, 2025). This could suggest that the state of Pennsylvania, under the relatively recent appointment of Josh Shapiro as governor, is evolving in terms of addressing racial discrimination which may be reflected in loan approval and mortgage costs too. More broadly, the change in administration in the US in January 2025 has impacted the housing market and may therefore affected mortgage application outcomes. For example, with a new executive order requiring Freddie Mac and Fannie Mae to buy mortgage-backed securities with the aim of reducing mortgage rates (J.P. Morgan, 2026; The White House, 2026).
+
+Our use of the HOLC maps meant that our analysis did not take into account the whole state of Pennsylvania as not all census tracts in the HMDA data could be matched with the historically graded areas, with some only being partially included and others completely not. This means that our findings are restricted to the areas within the HOLC maps rather than explaining mortgage discrimination state-wide.
+
+Furthermore, our use of the HMDA data means the application of our findings are limited to the US and should only be used to explore whether mortgage discrimination still persists globally with caution. For example, mortgage discrimination in terms of differing interest rates between immigrant and native applicants has been found in Spain and given that the Spanish mortgage market differs in terms of being less regulated than in the US (Diaz-Serrano & Raya, 2014), we need to be careful when applying our findings globally.
+
+## Future Plans
+
+Given that the main limitation of our analysis is the limited generalisability, temporally as well as geographically, future work could reproduce our analysis using even more recent data on mortgage applications that includes more US states as well as other countries. Examining these differences helps discover where fairer lender practices have been enforced and where targeted interventions would be most beneficial. 
+
+Moreover, future work could examine how the effects of redlining interact with modern neighbourhood changes, for example, processes like gentrification and investment in communities. While these changes can improve certain neighbourhood indicators, this may not automatically allow for more accessible access to mortgage loans for systematically excluded communities. It remains undisclosed whether as these redlined neighbourhoods become more wealthy does mortgage approval rates improve. Similarly, testing lending patterns before and after policy enforcement actions by federal financial regulators, to acknowledge whether regulatory oversight meaningfully decreases racial inequality observed in mortgage loans.
+
+## Ethics + Mitigation plans
+
+Although HMDA data is publicly available and unidentifiable to the applicants included, this research can be labelled as sensitive dueto  many ethical considerations being raised regarding data use, the evaluation of racial differences, and historical harm.
+
+Since redlining was a historically discriminatory practice against marginalised communities rooted in government policy, research that documents this harm must acknowledge the institutions and policies that constructed it, to avoid minimising historical responsibility. These racial disparities must also not be misinterpreted to reinforce racial stereotypes in lending practices; the analysis must emphasise that it stems from systematic bias that caused lasting harm, particularly to Black and Hispanic communities. Understanding that these racial differences are not to be confused with justifying legitimate risk differences in neighbourhoods is vital for policymakers not to misuse the research in ways it did not intend to do, inflicting more harm to these disadvantaged communities.  
+
+Whilst HMDA is anonymised, combining it with geographic area indicators, mortgage loan specifics can raise concerns about community-level inequality and indirect identification. Therefore, the analysis is explored at an aggregated level, in which individual neighbourhoods and individuals cannot be identified, preventing the labelling of cimmunies to be known as inherently ‘too risky’. 
+
+Furthermore, failure to study continued racial disparities as a potential effect of redlining in mortgage outcomes itself can be unethical, as not asking these questions permits for historical injustice to disappear from contemporary and future policy interventions. The absence of research can then contribute to the normalisation of inequality by allowing systematic racial biases to persist without accountability and inspection.  
+
+The measures used within this research are planned to reduce the risk of misinterpretation or misuse of results, supporting responsible analysis whilst acknowledging historical harm. 
+
+## Conclusion
+
+In summary, we conducted a series of analyses to answer our research question: Does historical mortgage discrimination through redlining still impact racial disparities in mortgage outcomes in 2024? Our initial EDA revealed differences in approval outcomes between different ethnicities, with these persisting despite applicants having comparable financial metrics, including income and loan size. This finding led to our first set of logistic regression models, each building on the previous one, with Model 4 measuring interactions between race and controlled variables such as financial metrics, geographic factors and loan characteristics. These support our EDA, revealing that the Black-White approval gap persists, with income having a stronger positive effect on White applicants than on Black applicants. This is problematic because income should be evaluated as an objective indicator across all applicants, regardless of race. If income is interpreted as leading to higher approval loan outcomes for White applicants and less so for Black applicants, then financial information is being weighted differently across racial groups and inherently causes inequality in lending decisions. 
+
+Given this finding, and in line with our research question, we next explored whether redlining interacts with individual-level racial differentiation to create a compounding discriminatory effect. To do so, we used HOLC maps to match the 2024 loans to their historically assigned grades, using each census tract. Then we ran additional logistic regressions with the same variables as before, but with the addition of the HOLC grades. These results indicate that Grade D neighbourhoods have lower loan approval rates. On the other hand, the interaction between Race and the HOLC grade was insignificant, suggesting that although there are differences in approval rates when taking race and HOLC grades independently, these effects do not interact so that gaps in approval between racial groups are heightened in historically redlined areas. 
+
+On further analysis, our interaction model on a hypothetical dataset revealed that whilst Black applicants experience lower approval rates across all neighbourhoods compared to other races, this approval gap is heightened in historically redlined (Grade D) areas. This dataset included each combination of race and HOLC grade, and controlled for financial characteristics, meaning that these findings persist even among applicants with identical financial profiles. 
+
+Upon this finding, we wanted to explore whether the historical HOLC system could predict the current mortgage approval system using multiple clustering techniques. However, running k-means with 4 clusters and using ARI evaluation to test for significance overlap, indicated that this was not the case. This suggests the nature of discrimination has shifted from being discrete, using geospatial boundaries like the historical redlining system, to being discrimination at an individual level. 
+
+While the rigid geospatial boundaries may have blurred for the general population, we knew from our previous analysis that there existed a difference in approval for applicants in different HOLC grades. To explore the mechanics of decision making at an individual level, we decided to use decision trees to illustrate lender logic, which uncovered a stratified approval system. The model explicitly split applicants by race very early in the decision process, creating different evaluation paths for White versus non-White applicants. The pathways for white applicants were unmistakably less complex, with fewer secondary checks, whereas the pathways for minority applicants split on more characteristics, such as HOLC_grade. This indicates that historical redlining continues to act as a specific barrier for minority borrowers, while White applicants appear largely protected from these historical geographic penalties.
+
+Overall, our analysis reveals that whilst there remains mortgage discrimination in terms of race, its primary mechanism appears to have shifted from geographically based inequalities to operating at the individual level, such as comparable applicants with similar profiles experience disparities in approval outcomes. Not only does our analysis contribute to the literature by indicating that racial discrimination in mortgage approvals still persists in 2024 data within Pennsylvania, therefore highlighting that this remains a systemic issue, but in terms of policy, it indicates the need to address this issue beyond existing legislation. For example, modern legislation could increase the scrutiny of financial institutions' lending decision processes with stronger repercussions for any indication of racial discrimination.
+
+
+## References
+
+Arora, P., Deepali., & Varshney, S. (2016). Analysis of K-Means and K-Medoids algorithm for big data. *Procedia Computer Science, 78,* 507-512. <https://doi.org/10.1016/j.procs.2016.02.095>
+
+Beyer, K. M. M., Laud, P. W., Zhou, Y., & Nattinger, A. B. (2019). Housing discrimination and racial cancer disparities among the 100 largest US metropolitan areas. *Cancer, 125*(21), 3818–3827. <https://doi.org/10.1002/cncr.32358>
+
+Chavolla, E., Zaldivar, D., Cuevas, E., & Perez, M.A. (2018). Color Spaces Advantages and Disadvantages in Image Color Clustering Segmentation. In: Hassanien, A., Oliva, D. (eds) *Advances in Soft Computing and Machine Learning in Image Processing.* Studies in Computational Intelligence, vol 730. Springer, Cham. <https://doi.org/10.1007/978-3-319-63754-9_1>
+
+Chen, L., Mitchell, B. C., Laurent, S. E., Edlebi, J. K., & Meier, H. C. S. (2026). Historical redlining and contemporary home mortgage lending: Investigating neighborhood-level racial disparities in mortgage originations in the United States. *Cities, 170,* 106632. <https://doi.org/10.1016/j.cities.2025.106632> 
+
+Cheng, P., Lin, Z., & Liu, Y. (2015). Racial Discrepancy in Mortgage Interest Rates. *The Journal of Real Estate Finance and Economics, 51*(1), 101–120. <https://doi.org/10.1007/s11146-014-9473-0>
+
+Chong, B. (2021). K-means clustering algorithm: A brief review. *Academic Journal of Computing & Information Science, 4*(5), 37-40. <https://doi.org/10.25236/AJCIS.2021.040506>
+
+Commonwealth of Pennsylvania. (2025, November 25). *Governor Shapiro signs CROWN Act into law.* <https://www.pa.gov/governor/newsroom/2025-press-releases/governor-shapiro-signs-crown-act-into-law>
+
+Cyree, K. B., & Winters, D. B. (2023). Investigating bank lending discrimination in the US using CRA-rated banks’ HMDA loan data. *Public Choice, 197*(3–4), 371–395. <https://doi.org/10.1007/s11127-023-01078-5>
+
+Diaz-Serrano, L., & Raya, J. M. (2014). Mortgages, immigrants and discrimination: An analysis of the interest rates in Spain. *Regional Science and Urban Economics, 45,* 22–32. <https://doi.org/10.1016/j.regsciurbeco.2013.12.0>
+
+Edwards, J. R., Ong, C., Barber, S., Headen, I., Tabb, L. P., De Roos, A. J., & Schinasi, L. H. (2025). Methodologic Strategies for Quantifying Associations of Historical and Contemporary Mortgage Discrimination on Population Health Equity: A Systematic Review. *Journal of Racial and Ethnic Health Disparities, 12*(5), 3353–3364. <https://doi.org/10.1007/s40615-024-02137-3>
+
+Egede, L. E., Walker, R. J., Campbell, J. A., Linde, S., Hawks, L. C., & Burgess, K. M. (2023). Modern Day Consequences of Historic redlining: Finding a Path Forward. *Journal of General Internal Medicine, 38*(6), 1534–1537. PubMed Central. <https://doi.org/10.1007/s11606-023-08051-4> 
+
+Grace, A.L., & Thenmozhi, M. *Optimizing Logistics with Regularization Techniques: A Comparative Study.* 2023 IEEE World Conference on Applied Intelligence and Computing (AIC), Sonbhadra, India, 2023, pp. 338-344, <https://doi.org/10.1109/AIC57670.2023.10263970>
+
+Gupta, B., Rawat, A., Jain, A., Arora, A., & Dhami, N. (2017). Analysis of Various Decision Tree Algorithms for Classification in Data Mining. *International Journal of Computer Applications. 163*(8). 15-19. <https://doi.org/10.5120/ijca2017913660>
+
+J.P.Morgan. (2026, January 27). *The outlook for the US housing market in 2026.* <https://www.jpmorgan.com/insights/global-research/real-estate/us-housing-market-outlook>
+
+Lund, B., & Ma, J. (2021). A review of cluster analysis techniques and their uses in library and information science research: k-means and k-medoids clustering. *Performance Measurement and Metrics, 22*(3), 161–173. <https://doi.org/10.1108/PMM-05-2021-0026>
+
+Mendez, D. D., Hogan, V. K., & Culhane, J. (2011). Institutional Racism and Pregnancy Health: Using Home Mortgage Disclosure Act Data to Develop an Index for Mortgage Discrimination at the Community Level. *Public Health Reports®, 126*(3_suppl), 102–114. <https://doi.org/10.1177/00333549111260s315> 
+
+Kim, C., Cavé Doi, S. J., Lamere, L., Rankin, K., Matoba, N., Prachand, N., & Collins, J. W. (2025). African-American Women’s Early-Life Exposure to Neighborhood Mortgage Discrimination and Preterm Birth Rates: A Population-Based Study. *Maternal and Child Health Journal, 29*(11), 1556–1564. <https://doi.org/10.1007/s10995-025-04171-x>
+
+Owen, Z. (2025). Mortgage lending discrimination: Racial differences in a post-COVID society. *MPA/MPP/MPFM Capstone Projects. 463.* <https://uknowledge.uky.edu/cgi/viewcontent.cgi?article=1480&context=mpampp_etds#page11>
+
+Pal, A. (2021). Logistic regression: A simple primer. *Cancer Research, Statistics, and Treatment (Online), 4(*3), 551–554. <https://doi.org/10.4103/crst.crst_164_21>
+
+Quillian, L., Lee, J. J., & Honoré, B. (2020). Racial Discrimination in the U.S. Housing and Mortgage Lending Markets: A Quantitative Review of Trends, 1976–2016. *Race and Social Problems, 12*(1), 13–28. <https://doi.org/10.1007/s12552-019-09276-x>
+
+Sharma, H., & Kumar, S. (2016). A Survey on Decision Tree Algorithms of Classification in Data Mining. *International Journal of Science and Research (IJSR), 5*(4). <https://www.researchgate.net/profile/Sunil-Kumar-310/publication/324941161_A_Survey_on_Decision_Tree_Algorithms_of_Classification_in_Data_Mining/links/5aebdfe6a6fdcc8508b6e8bb/A-Survey-on-Decision-Tree-Algorithms-of-Classification-in-Data-Mining.pdf>
+
+Sweet, K. (2022). *Mortgage company owned by Warren Buffett discriminated against Black and Latino homebuyers, DOJ says.* PBS NewsHour.[https://www.pbs.org/newshour/nation/mortgage-company-owned-by-warren-buffett-discriminated-against-black-and-latino-homebuyers-doj-says](https://www.pbs.org/newshour/nation/mortgage-company-owned-by-warren-buffett-discriminated-against-black-and-latino-homebuyers-doj-says?utm_source=chatgpt.com)
+
+U.S. Department of Justice. (2021). *Combatting Redlining Initiative \[PDF\].* Civil Rights Division.[ ](https://www.justice.gov/crt/page/file/1580441/dl?utm_source=chatgpt.com)<https://www.justice.gov/crt/page/file/1580441/dl> 
+
+The White House. (2026, January 20). *Fact sheet: President Donald J. Trump stops Wall Street from competing with Main Street homebuyers.* <https://www.whitehouse.gov/fact-sheets/2026/01/fact-sheet-president-donald-j-trump-stops-wall-street-from-competing-with-main-street-homebuyers/>

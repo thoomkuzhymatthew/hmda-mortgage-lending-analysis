@@ -1,0 +1,12 @@
+.DS_Store
+.Rhistory
+.RData
+.RDataTmp
+.Rproj.user/
+*.Rproj
+*_cache/
+*_files/
+*.html
+
+# Raw HMDA and HOLC data are intentionally excluded.
+data/
